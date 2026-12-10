@@ -13,6 +13,7 @@ import re
 import sqlite3
 import threading
 import time
+from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -44,9 +45,14 @@ CREATE TABLE IF NOT EXISTS vectors (
 CREATE TABLE IF NOT EXISTS sites (host TEXT PRIMARY KEY, pref INTEGER NOT NULL, at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS meanings (norm TEXT PRIMARY KEY, about TEXT NOT NULL, at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS unrelated (norm TEXT NOT NULL, other TEXT NOT NULL, at REAL NOT NULL, PRIMARY KEY (norm, other));
+CREATE TABLE IF NOT EXISTS browser_pages (
+    url TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', host TEXT NOT NULL DEFAULT '',
+    visits INTEGER NOT NULL DEFAULT 0, typed INTEGER NOT NULL DEFAULT 0, last REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS browser_pages_host ON browser_pages(host);
 """
 
 
+@lru_cache(maxsize=65536)  # pure; personalization folds the same past searches on every search
 def norm(q: str) -> str:
     return re.sub(r"\s+", " ", q).strip().casefold()
 
@@ -60,8 +66,11 @@ class History:
         self.path = path or DB_PATH
         self._lock = threading.RLock()
         self._db: sqlite3.Connection | None = None
-        # Bumped whenever something is removed, so in-memory vector caches know to reload.
+        # Bumped whenever something is removed (or a browser import replaces rows), so in-memory
+        # caches rebuild; `writes` and `click_writes` count additions, which caches can apply incrementally.
         self.version = 0
+        self.writes = 0
+        self.click_writes = 0
 
     # ------------------------------------------------------------ plumbing
     @property
@@ -75,6 +84,9 @@ class History:
             # Removed searches are overwritten, not just unlinked, so they can't be read back from the file.
             db.execute("PRAGMA secure_delete=ON")
             db.executescript(_SCHEMA)
+            # Searches imported from a browser's history (browser_history.py) carry source='browser'.
+            if "source" not in {r["name"] for r in db.execute("PRAGMA table_info(searches)")}:
+                db.execute("ALTER TABLE searches ADD COLUMN source TEXT NOT NULL DEFAULT ''")
             self._db = db
         return self._db
 
@@ -97,6 +109,7 @@ class History:
                       now: float | None = None) -> int:
         now = time.time() if now is None else now
         key = norm(q)[:300]
+        self.writes += 1
         with self._lock:
             row = self.db.execute("SELECT id FROM searches WHERE norm=? AND tab=? AND mode=? AND last_at>? ORDER BY last_at DESC LIMIT 1",
                                   (key, tab, mode, now - REPEAT_WINDOW)).fetchone()
@@ -120,6 +133,7 @@ class History:
         now = time.time() if now is None else now
         if search_id is not None and not self.search(search_id):
             search_id = None
+        self.click_writes += 1
         with self._lock:
             # Opening the same result twice from one search is one visit.
             if search_id is not None:
@@ -191,7 +205,7 @@ class History:
         entirely, even if it was first made earlier. Site preferences stay; they are settings."""
         with self._lock:
             if since is None:
-                for table in ("clicks", "searches", "meanings", "unrelated"):
+                for table in ("clicks", "searches", "meanings", "unrelated", "browser_pages"):
                     self.db.execute(f"DELETE FROM {table}")
                 self.db.execute("DELETE FROM vectors WHERE kind IN ('q','page')")
             else:
@@ -199,6 +213,7 @@ class History:
                 self.db.execute("DELETE FROM searches WHERE last_at>=?", (since,))
                 self.db.execute("DELETE FROM meanings WHERE at>=?", (since,))
                 self.db.execute("DELETE FROM unrelated WHERE at>=?", (since,))
+                self.db.execute("DELETE FROM browser_pages WHERE last>=?", (since,))
         self.drop_orphan_vectors()
         with self._lock:
             if since is None:
@@ -213,6 +228,7 @@ class History:
             self.db.execute("DELETE FROM clicks WHERE at<?", (cutoff,))
             self.db.execute("DELETE FROM searches WHERE last_at<?", (cutoff,))
             self.db.execute("DELETE FROM meanings WHERE at<?", (cutoff,))
+            self.db.execute("DELETE FROM browser_pages WHERE last<?", (cutoff,))
         self.drop_orphan_vectors()
 
     def drop_orphan_vectors(self, keep_models: set[str] | None = None) -> None:
@@ -227,13 +243,28 @@ class History:
 
     def stats(self) -> dict:
         rows = self._q("SELECT (SELECT COUNT(*) FROM searches) AS searches, (SELECT COUNT(*) FROM clicks) AS clicks, "
-                       "(SELECT MIN(at) FROM searches) AS since, (SELECT COUNT(*) FROM sites) AS sites")
+                       "(SELECT MIN(at) FROM searches) AS since, (SELECT COUNT(*) FROM sites) AS sites, "
+                       "(SELECT COUNT(*) FROM searches WHERE source='browser') AS imported, "
+                       "(SELECT COUNT(*) FROM browser_pages) AS pages")
         return dict(rows[0])
 
+    def forget_imported(self) -> None:
+        """Remove everything a browser import brought in (its searches, their opened pages, page visits)."""
+        with self._lock:
+            self.db.execute("DELETE FROM searches WHERE source='browser'")
+            self.db.execute("DELETE FROM browser_pages")
+        self.drop_orphan_vectors()
+        self.scrub()
+
     # -------------------------------------------------- personalization data
-    def queries(self) -> list[dict]:
-        """Every distinct past query with its latest time, count and opened results."""
-        rows = self._q("SELECT norm, q, MAX(last_at) AS last, SUM(count) AS n, MAX(id) AS id FROM searches GROUP BY norm")
+    def queries(self, since: float | None = None) -> list[dict]:
+        """Every distinct past query with its latest time, count and newest id; with `since`, only
+        the queries searched (again) after that time."""
+        if since is None:
+            rows = self._q("SELECT norm, q, MAX(last_at) AS last, SUM(count) AS n, MAX(id) AS id FROM searches GROUP BY norm")
+        else:
+            rows = self._q("SELECT norm, q, MAX(last_at) AS last, SUM(count) AS n, MAX(id) AS id FROM searches "
+                           "WHERE norm IN (SELECT norm FROM searches WHERE last_at>?) GROUP BY norm", (since,))
         return [dict(r) for r in rows]
 
     def pages(self) -> list[dict]:
@@ -244,11 +275,20 @@ class History:
         return [dict(r) for r in rows]
 
     def visits(self, urls: list[str]) -> dict[str, dict]:
+        """Pages among these you opened before: from a search here, or anywhere in an imported browser history."""
         if not urls:
             return {}
         marks = ",".join("?" * len(urls))
-        rows = self._q(f"SELECT url, MAX(at) AS last, COUNT(*) AS n FROM clicks WHERE url IN ({marks}) GROUP BY url", tuple(urls))
+        rows = self._q(f"SELECT url, MAX(last) AS last, SUM(n) AS n FROM ("
+                       f"SELECT url, MAX(at) AS last, COUNT(*) AS n FROM clicks WHERE url IN ({marks}) GROUP BY url UNION ALL "
+                       f"SELECT url, last, visits AS n FROM browser_pages WHERE url IN ({marks})) GROUP BY url", tuple(urls) * 2)
         return {r["url"]: dict(r) for r in rows}
+
+    def familiar_hosts(self) -> dict[str, dict]:
+        """Sites you visit, from an imported browser history: page visits, typed visits, latest visit."""
+        rows = self._q("SELECT host, SUM(visits) AS visits, SUM(typed) AS typed, MAX(last) AS last, COUNT(*) AS pages "
+                       "FROM browser_pages WHERE host<>'' GROUP BY host")
+        return {r["host"]: dict(r) for r in rows}
 
     def sessions(self, window: float) -> dict[str, set[str]]:
         """For each past search (by norm), the other searches made within `window` seconds of it."""

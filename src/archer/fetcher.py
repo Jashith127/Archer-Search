@@ -5,8 +5,10 @@ prevents a second DNS lookup from rebinding to a local service. No ambient proxi
 cookies, browser credentials, JavaScript or automatic redirects are used.
 """
 import asyncio
+from html import unescape
 from html.parser import HTMLParser
 import ipaddress
+import json
 import re
 import socket
 import zlib
@@ -182,15 +184,64 @@ class PageReader:
 
     async def _read(self, url):
         text, kind, _ = await fetch_html(url, MAX_BYTES)
+        if is_video(url):
+            # A watch page's visible HTML is the site's menus and footer; what the video says about
+            # itself is its description, carried in the page's player data.
+            return video_text(text)
         if kind != "text/plain":
             parser = TextReader()
             parser.feed(text)
             text = " ".join(parser.parts)
         lines = [" ".join(line.split()) for line in text.splitlines()]
         text = "\n".join(line for line in lines if line)
-        if len(text) < 80:
+        if len(text) < 80 or prose_words(text) < 40:
+            # Menus, a footer, a sign-in or cookie wall: nothing an answer could cite. Failing the read
+            # keeps the result an unverified excerpt instead of a "read" page with no content.
             raise ValueError("Not enough readable text.")
         return text[:24000]
+
+
+def prose_words(text: str) -> int:
+    """Words in lines that read as sentences (eight words or more). Link lists, menus and footers
+    ("About Press Copyright Contact us") are short lines, so a page made of them scores near zero."""
+    return sum(n for n in (len(line.split()) for line in text.splitlines()) if n >= 8)
+
+
+_VIDEO = re.compile(r"^(?:www\.|m\.)?youtube\.com$|^youtu\.be$")
+
+
+def is_video(url: str) -> bool:
+    """A YouTube video page (watch, shorts or a youtu.be link)."""
+    p = urlsplit(url)
+    host = (p.hostname or "").lower()
+    if not _VIDEO.match(host):
+        return False
+    return host == "youtu.be" or p.path.startswith(("/watch", "/shorts/", "/live/"))
+
+
+def _json_string(html: str, key: str) -> str:
+    match = re.search(r'"' + key + r'"\s*:\s*"((?:[^"\\]|\\.)*)"', html)
+    if not match:
+        return ""
+    try:
+        return json.loads('"' + match[1] + '"')
+    except ValueError:
+        return ""
+
+
+def video_text(html: str) -> str:
+    """Title, channel and full description of a YouTube watch page, from its embedded player data."""
+    description = _json_string(html, "shortDescription").strip()
+    if len(description.split()) < 8:
+        raise ValueError("The video has no description to read.")
+    meta = re.search(r'<meta\s+(?:name="title"|property="og:title")\s+content="([^"]*)"', html)
+    title = unescape(meta[1]).strip() if meta else ""
+    channel = _json_string(html, "ownerChannelName") or _json_string(html, "author")
+    head = "\n".join(part for part in ("Video: " + title if title else "",
+        "Channel: " + channel if channel else "") if part)
+    lines = [" ".join(line.split()) for line in description.splitlines()]
+    body = "\n".join(line for line in lines if line)
+    return ((head + "\n" if head else "") + "Description:\n" + body)[:24000]
 
 
 async def fetch_html(url: str, limit: int, *, head: bool = False) -> tuple[str, str, str]:
@@ -265,7 +316,7 @@ class _LeadImage(HTMLParser):
 
 
 _lead_cache = TTLCache(86400, 1024)
-_lead_slots = asyncio.Semaphore(4)
+_lead_slots = asyncio.Semaphore(8)  # a news strip's 10 cards come from 10 different sites
 
 
 async def lead_image(url: str) -> str:

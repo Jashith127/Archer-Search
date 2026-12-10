@@ -36,7 +36,11 @@ document.addEventListener("DOMContentLoaded", () => {
     return node;
   };
   const fieldState = name => state.fields.find(f => f.name === name) || {};
-  const aiDefaults = name => state.providers.ai.defaults[name] || { model: "", models: [], key: "" };
+  // OpenAI and Claude can run on the person's own plan ("openai:account") or an API key.
+  const PLAN_PROVIDERS = ["openai", "anthropic"];
+  let accounts = {};  // sign-in state from /api/app/accounts (no tokens)
+  const onPlan = name => PLAN_PROVIDERS.includes(name) && current(name + "_auth") === "account";
+  const aiDefaults = name => state.providers.ai.defaults[onPlan(name) ? name + ":account" : name] || { model: "", models: [], key: "" };
 
   // Logos come through Archer's favicon proxy; a miss shows the provider's initial instead.
   for (const img of $$("img[data-logo]")) {
@@ -170,12 +174,13 @@ document.addEventListener("DOMContentLoaded", () => {
   const renderModelHints = (fromProviderChange = false) => {
     const provider = current("ai_provider");
     const defaults = aiDefaults(provider);
+    const shownFor = provider + (onPlan(provider) ? ":account" : "");
     for (const row of rows.filter(r => r.dataset.kind === "model")) {
       const input = $("[data-input]", row);
       if (fromProviderChange) input.value = "";
       input.placeholder = defaults.model ? defaults.model : provider === "ollama" ? "Load models to choose one" : "Model name";
       const list = $("[data-models]", row);
-      if (!list.dataset.loadedFor || list.dataset.loadedFor !== provider) {
+      if (!list.dataset.loadedFor || list.dataset.loadedFor !== shownFor) {
         list.replaceChildren(...defaults.models.map(model => el("option", { value: model })));
         list.dataset.loadedFor = "";
       }
@@ -186,13 +191,15 @@ document.addEventListener("DOMContentLoaded", () => {
   const renderCardStatus = () => {
     const keyed = name => fieldState(name).set;
     const status = {
-      deepseek: keyed("deepseek_api_key"), openai: keyed("openai_api_key"), anthropic: keyed("anthropic_api_key"),
+      deepseek: keyed("deepseek_api_key"), gemini: keyed("gemini_api_key"),
+      openai: onPlan("openai") ? accounts.chatgpt?.signed_in && accounts.chatgpt?.plan : keyed("openai_api_key"),
+      anthropic: onPlan("anthropic") ? accounts.claude?.signed_in : keyed("anthropic_api_key"),
       openrouter: keyed("openrouter_api_key"), custom: Boolean(fieldState("ai_base_url").value) && current("ai_provider") === "custom",
       brave: keyed("brave_api_key"), google: keyed("serper_api_key") || (keyed("google_api_key") && Boolean(fieldState("google_cx").value)),
     };
     for (const node of $$("[data-card-status]")) {
       const id = node.dataset.cardStatus;
-      node.textContent = status[id] ? (id === "custom" ? "Configured" : "Key saved") : "";
+      node.textContent = status[id] ? (id === "custom" ? "Configured" : onPlan(id) ? "Signed in" : "Key saved") : "";
     }
   };
 
@@ -248,7 +255,7 @@ document.addEventListener("DOMContentLoaded", () => {
     for (const input of $$("[data-input]", row)) {
       input.addEventListener("input", () => { setError(row, ""); refreshDirty(); });
       input.addEventListener("change", () => {
-        if (row.dataset.field === "ai_provider") {
+        if (row.dataset.field === "ai_provider" || row.dataset.field.endsWith("_auth")) {
           renderModelHints(true);
           applyWhen();
           // Asking a local Ollama for its models is free, so do it straight away.
@@ -348,6 +355,101 @@ document.addEventListener("DOMContentLoaded", () => {
     addEventListener("beforeunload", event => { if (rows.some(isDirty)) event.preventDefault(); });
   }
 
+  // --------------------------------------------------- ChatGPT and Claude plans
+  // Sign-in runs outside this page (OpenAI's page in the browser; Claude Code in a terminal), so the
+  // panels poll /api/app/accounts while a sign-in is under way and redraw when it lands.
+  let accountTimer = 0, accountUntil = 0;
+  const accountPanels = () => $$("[data-account]");
+  const showIn = (panel, selector, on) => { for (const node of $$(selector, panel)) node.hidden = !on; };
+  const renderAccounts = () => {
+    for (const panel of accountPanels()) {
+      const kind = panel.dataset.account;
+      const info = accounts[kind];
+      const line = $("[data-account-line]", panel);
+      if (!info) continue;
+      let text, stateName;
+      if (kind === "chatgpt") {
+        if (info.pending) { stateName = "pending"; text = "Finish signing in on the ChatGPT page in your browser."; }
+        else if (info.signed_in && info.plan) { stateName = "ready"; text = "Signed in" + (info.email ? " as " + info.email : "") + ". Answers use your plan."; }
+        else if (info.signed_in) { stateName = "warn"; text = "Signed in, but plan use wasn't allowed. Sign in again and allow it."; }
+        else { stateName = "out"; text = info.error || "Not signed in."; }
+        showIn(panel, '[data-account-action="signin"]', !info.pending && !(info.signed_in && info.plan));
+        showIn(panel, '[data-account-action="signout"]', info.signed_in);
+        const signin = $('[data-account-action="signin"]', panel);
+        if (signin) signin.textContent = info.signed_in ? "Sign in again" : "Continue with ChatGPT";
+      } else {
+        const waiting = accountUntil > Date.now();
+        if (!info.installed) { stateName = "out"; text = "Claude Code isn't installed on this computer."; }
+        else if (info.signed_in && info.api_billing) { stateName = "warn"; text = "Claude Code is signed in with an API key, so answers would bill that key. Sign in with your Claude account instead."; }
+        else if (info.signed_in) { stateName = "ready"; text = "Signed in" + (info.email ? " as " + info.email : "") + (info.plan ? " · " + info.plan.replace(/^./, c => c.toUpperCase()) + " plan" : "") + ". Answers use your plan."; }
+        else if (info.signed_in === null) { stateName = "checking"; text = "Checking Claude Code…"; }
+        else { stateName = waiting ? "pending" : "out"; text = waiting ? "Finish signing in from the terminal window and your browser." : "Claude Code is installed but not signed in."; }
+        showIn(panel, "[data-account-install]", !info.installed);
+        showIn(panel, '[data-account-action="signin"]', info.installed && (!info.signed_in || Boolean(info.api_billing)));
+        showIn(panel, '[data-account-action="check"]', !info.installed || (!info.signed_in && waiting));
+        showIn(panel, '[data-account-action="signout"]', Boolean(info.signed_in));
+      }
+      panel.dataset.state = stateName;
+      line.textContent = text;
+    }
+    // A plan's own model list replaces the guesses once the account is known.
+    const chatgpt = accounts.chatgpt;
+    const planDefaults = state.providers.ai.defaults["openai:account"];
+    if (chatgpt && planDefaults) Object.assign(planDefaults, { model: chatgpt.default_model || "", models: chatgpt.models.map(m => m.id) });
+    renderCardStatus();
+    renderModelHints();
+  };
+  const loadAccounts = async (force = false) => {
+    if (!accountPanels().length) return;
+    try {
+      const response = await fetch("/api/app/accounts" + (force ? "?force=true" : ""), { credentials: "same-origin", cache: "no-store" });
+      if (response.ok) {
+        const before = accounts;
+        accounts = await response.json();
+        const landed = (accounts.chatgpt?.signed_in && accounts.chatgpt?.plan && before.chatgpt && !before.chatgpt.signed_in)
+          || (accounts.claude?.signed_in && before.claude && !before.claude.signed_in);
+        if (landed) toast("Signed in. Answers will use your plan.");
+        if (accounts.claude?.signed_in) accountUntil = 0;
+        renderAccounts();
+      }
+    } catch { /* the panel keeps its last state */ }
+    clearTimeout(accountTimer);
+    if (accounts.chatgpt?.pending || accountUntil > Date.now()) accountTimer = setTimeout(() => loadAccounts(accountUntil > Date.now()), 2500);
+  };
+  for (const panel of accountPanels()) {
+    for (const button of $$("[data-account-action]", panel)) {
+      button.addEventListener("click", async () => {
+        const action = button.dataset.accountAction;
+        if (action === "check") { await loadAccounts(true); return; }
+        button.disabled = true;
+        try {
+          await post("/api/app/accounts", { account: panel.dataset.account, action });
+          if (action === "signin") {
+            if (panel.dataset.account === "claude") { accountUntil = Date.now() + 180000; toast("A terminal opened. Sign in there, and this updates when you're done."); }
+            else toast("Sign in on the ChatGPT page that opened in your browser.");
+          } else toast("Signed out.");
+          await loadAccounts(true);
+        } catch (error) { toast(error.message, true); }
+        finally { button.disabled = false; }
+      });
+    }
+  }
+  // "Use an API key instead" and back: flips the hidden radio like any other edit.
+  for (const button of $$("[data-auth-switch]")) {
+    button.addEventListener("click", () => {
+      const row = button.closest("[data-field]");
+      const radio = $(`[data-input][value="${button.dataset.authSwitch}"]`, row);
+      if (!radio) return;
+      radio.checked = true;
+      radio.dispatchEvent(new Event("change", { bubbles: true }));
+      applyWhen();
+      const keyRow = rows.find(r => r.dataset.kind === "secret" && !r.closest("[hidden]") && !r.hidden && r.dataset.field.endsWith("_api_key"));
+      (button.dataset.authSwitch === "key" ? keyRow : $("[data-account]", row))?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    });
+  }
+  loadAccounts(true);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) loadAccounts(); });
+
   // ---------------------------------------------------------- connection tests
   const visibleInput = name => {
     const row = rows.find(r => r.dataset.field === name && !r.closest("[hidden]"));
@@ -364,6 +466,7 @@ document.addEventListener("DOMContentLoaded", () => {
       payload.value = typedSecret(aiDefaults(provider).key || "");
       payload.base = visibleInput("ai_base_url");
       payload.model = visibleInput("ai_model");
+      if (PLAN_PROVIDERS.includes(provider)) payload.extra = current(provider + "_auth");
     } else if (target === "google") {
       payload.value = typedSecret("google_api_key");
       payload.extra = visibleInput("google_cx");
@@ -381,7 +484,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const provider = current("ai_provider");
         for (const list of $$("[data-models]")) {
           list.replaceChildren(...body.models.map(model => el("option", { value: model })));
-          list.dataset.loadedFor = provider;
+          list.dataset.loadedFor = provider + (onPlan(provider) ? ":account" : "");
         }
         // Ollama has no default model: pick the first installed one so setup can continue.
         const model = rows.find(r => r.dataset.kind === "model" && !r.closest("[hidden]"));
@@ -465,14 +568,45 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   // ------------------------------------------------------------ browser + copy
-  for (const button of $$("[data-browser]")) {
-    button.addEventListener("click", async () => {
+  const bindBrowsers = root => {
+    for (const button of $$("[data-browser]", root)) {
+      button.addEventListener("click", async () => {
+        try {
+          const { body } = await post("/api/app/browser", { browser: button.dataset.browser });
+          toast(button.dataset.browser === "firefox" ? "Opened Archer in Firefox. Right-click the address bar and choose Add “Archer”."
+            : body.discover ? "Opened. Under Inactive shortcuts, activate Archer, then choose Make default from its ⋮ menu."
+            : "Opened. Choose Make default from Archer's ⋮ menu.");
+        } catch (error) { toast(error.message, true); }
+      });
+    }
+  };
+  bindBrowsers(document);
+
+  // While the browser list is on screen, re-read each browser's setup every few seconds (from its
+  // profile, on this computer) and redraw the list when one changes, so it turns green on its own.
+  const watchBrowsers = () => {
+    let busy = false;
+    const tick = async () => {
+      const list = $("[data-browsers]");
+      if (busy || !list || document.hidden || !list.offsetParent || !list.querySelector("[data-state]")) return;
+      busy = true;
       try {
-        await post("/api/app/browser", { browser: button.dataset.browser });
-        toast("Opened. Add Archer under Site search, then make it the default.");
-      } catch (error) { toast(error.message, true); }
-    });
-  }
+        const states = await (await fetch("/api/app/browsers", { cache: "no-store" })).json();
+        const changed = $$("[data-browser-row]", list).some(row => states[row.dataset.browserRow] !== row.dataset.state);
+        if (!changed) return;
+        const page = new DOMParser().parseFromString(await (await fetch(location.pathname, { cache: "no-store" })).text(), "text/html");
+        const fresh = page.querySelector("[data-browsers]");
+        if (!fresh) return;
+        const next = document.importNode(fresh, true);
+        list.replaceWith(next);
+        bindBrowsers(next);
+        if (next.querySelector(".c-browser.is-ready")) toast("Archer is now your default search engine.");
+      } catch { /* try again on the next tick */ } finally { busy = false; }
+    };
+    setInterval(tick, 3000);
+    document.addEventListener("visibilitychange", tick);
+  };
+  watchBrowsers();
   for (const button of $$("[data-copy]")) {
     const label = button.lastChild;
     button.addEventListener("click", async () => {
@@ -561,6 +695,21 @@ document.addEventListener("DOMContentLoaded", () => {
       await post("/api/history/clear", { range: "all" });
       toast("Search history cleared. Site preferences are kept.");
     } catch (error) { toast(error.message, true); }
+  });
+
+  // Learn from browser history: import now instead of waiting for the next 6-hourly sync.
+  const historyImport = $("[data-history-import]");
+  historyImport?.addEventListener("click", async () => {
+    historyImport.disabled = true;
+    historyImport.textContent = "Syncing…";
+    try {
+      const { body: { imported } } = await post("/api/history/import");
+      toast(`Learned ${imported.searches.toLocaleString()} searches and ${imported.pages.toLocaleString()} visited pages.`);
+      const count = $("[data-imported-count]");
+      if (count) count.textContent = imported.searches.toLocaleString();
+    } catch (error) { toast(error.message, true); }
+    historyImport.disabled = false;
+    historyImport.textContent = "Sync browser history now";
   });
 
   const overlay = $("[data-overlay]");
@@ -850,6 +999,16 @@ document.addEventListener("DOMContentLoaded", () => {
       if (key === "ai" && !noAI.checked) {
         const provider = current("ai_provider");
         const keyName = aiDefaults(provider).key;
+        if (onPlan(provider)) {
+          const info = provider === "openai" ? accounts.chatgpt : accounts.claude;
+          const ready = provider === "openai" ? info?.signed_in && info?.plan : info?.signed_in && !info?.api_billing;
+          if (!ready) {
+            toast(provider === "openai" ? "Sign in with ChatGPT first, use an API key, or tick “Skip AI for now”."
+              : "Sign in to Claude first, use an API key, or tick “Skip AI for now”.", true);
+            $(`[data-account="${provider === "openai" ? "chatgpt" : "claude"}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+            return false;
+          }
+        }
         if (keyName && provider !== "custom" && !fieldState(keyName).set && !typedSecret(keyName)) {
           const row = rows.find(r => r.dataset.field === keyName && !r.closest("[hidden]"));
           if (row) { setError(row, "Paste your key, or tick “Skip AI for now”."); openSecret(row); }

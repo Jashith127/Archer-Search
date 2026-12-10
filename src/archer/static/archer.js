@@ -260,7 +260,9 @@ document.addEventListener("DOMContentLoaded", () => {
       const body = el("div", { class: "ai-source-body" }, site, host ? safeLink(source.url, source.title) : el("strong", { text: source.title }));
       // Tool and card evidence is structured data; its card in the answer is the readable form.
       if (source.text && host) body.append(el("p", { class: "ai-source-excerpt", text: source.text.length > 220 ? source.text.slice(0, 220).trim() + "…" : source.text }));
-      if (source.limitation) body.append(el("small", { class: "ai-source-limit", text: source.limitation }));
+      // The limitation text is a note for the model; the reader only needs to know whether Archer read the page.
+      if (host) body.append(el("small", { class: "ai-source-limit" + (source.verified ? " is-read" : ""),
+        text: source.kind === "discussion" ? "Discussion, not read" : source.verified ? "Read by Archer" : "Search excerpt only" }));
       const row = el("div", { class: "ai-source", "data-source-id": source.id }, el("label", { class: "ai-source-pick" }, check), body);
       const thumb = img(source.thumbnail, "");
       if (thumb) row.append(el("span", { class: "ai-source-thumb" }, thumb));
@@ -303,6 +305,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const tone = block.kind === "callout" ? " ai-block--" + (block.tone || "key") : "";
     const section = el("section", { class: "ai-block ai-block--" + block.kind + tone });
     if (block.kind === "summary") section.setAttribute("aria-label", "Answer summary");
+    if (block.basis === "excerpts") section.append(el("span", { class: "ai-block-label", text: "From search excerpts · the pages weren't opened" }));
     if (block.kind === "inference") section.append(el("span", { class: "ai-block-label", text: "Archer's take" }));
     if (block.kind === "limitation") section.append(el("span", { class: "ai-block-label", text: "What remains uncertain" }));
     if (block.kind === "callout") section.append(el("span", { class: "ai-block-label", text: (CALLOUT[block.tone] || CALLOUT.key)[0] }));
@@ -1022,6 +1025,21 @@ if (rateBanner) {
     rateBanner.hidden = false;
     document.body.classList.add("has-rl");
   }
+  // Clears Archer's cooldowns and restarts the SearXNG it runs (a few seconds), then reloads this search.
+  const retry = $("[data-rl-retry]", rateBanner);
+  retry.addEventListener("click", async () => {
+    retry.disabled = true;
+    retry.textContent = "Restarting engines…";
+    try {
+      const response = await fetch("/api/app/engines/reset", { method: "POST",
+        headers: { "Content-Type": "application/json", "X-Archer-CSRF": pageCsrf() }, body: "{}" });
+      if (!response.ok) throw new Error((await response.json().catch(() => ({}))).detail || "Archer couldn't reset the engines.");
+      location.reload();
+    } catch (error) {
+      retry.textContent = error.message;
+      setTimeout(() => { retry.disabled = false; retry.textContent = "Try again now"; }, 4000);
+    }
+  });
   $("[data-rl-close]", rateBanner).addEventListener("click", () => {
     rateBanner.hidden = true;
     document.body.classList.remove("has-rl");

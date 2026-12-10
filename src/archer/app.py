@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from html import escape
 from importlib.resources import files
 from pathlib import Path
-from urllib.parse import quote_plus
+from urllib.parse import quote, quote_plus
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import asyncio
 import logging
@@ -18,12 +18,12 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from archer import __version__, facts, tls, views, websearch
+from archer import __version__, browser_history, facts, tls, views, warm, websearch
 from archer.fetcher import lead_image
 from archer.imagerank import rank_images, similar_query
 from archer.config import settings
 from archer.query import PLACE_TYPES, classify
-from archer.searxng import SearXNG, SUGGEST_LIMIT, SUGGEST_MIN, SUGGEST_MAX_LENGTH, active_limits, fallback_order
+from archer.searxng import SearXNG, SUGGEST_LIMIT, SUGGEST_MIN, SUGGEST_MAX_LENGTH, active_limits, fallback_order, local_starting
 from archer.sources import USER_AGENT, TTLCache, aimodels, credits, esports, f1, games, lyrics, products, sports, watch, weather, wiki
 from archer.ai_routes import router as ai_router, service as ai_service, set_cookie as ai_cookie
 from archer.ai_provider import readiness
@@ -60,10 +60,12 @@ async def lifespan(app: FastAPI):
         if settings.personalize:
             threading.Thread(target=embeddings.warm, daemon=True).start()
         threading.Thread(target=_warm_templates, daemon=True).start()
+        browser_sync = asyncio.create_task(browser_history.keep_synced(app.state.history, lambda: app.state.personal))
         if aimodels.CACHE_FILE.exists():
             # Parse the saved AI-model catalog now (about a second), not during the first search.
             app.state.warm_catalog = asyncio.create_task(aimodels.ensure(ext))
         yield
+        browser_sync.cancel()
         await app.state.ai.close()
         app.state.history.close()
 
@@ -207,6 +209,18 @@ templates.env.filters["currency_flag"] = _currency_flag
 templates.env.filters["hue"] = _hue
 templates.env.filters["site_name"] = _site_name
 templates.env.filters["qs"] = quote_plus
+# encodeURIComponent's output, so a URL built here matches the one archer.js fetches (and the preload is reused).
+templates.env.filters["js_uri"] = lambda value: quote(str(value), safe="-_.!~*'()")
+
+
+def _display_title(title: str) -> str:
+    """A panel's heading without Wikipedia's disambiguator: "Interstellar (film)" reads "Interstellar",
+    since the line under the heading already says what it is. A title that is only a parenthesis stays."""
+    short = re.sub(r"\s+\([^()]*\)$", "", title or "").strip()
+    return short or title
+
+
+templates.env.filters["display_title"] = _display_title
 # Only web links become hrefs; anything else in stored history renders as plain text.
 templates.env.filters["web_url"] = lambda url: url if isinstance(url, str) and re.match(r"https?://", url, re.I) else ""
 templates.env.filters["money"] = aimodels.money
@@ -288,15 +302,20 @@ async def search(request: Request, q: str = Query(""), tab: str = Query("all"), 
     response = StreamingResponse(_search_page(request, q, tab, p, full, about, ai, session),
                                  media_type="text/html; charset=utf-8")
     ai_cookie(response, session)
+    # Not no-store: Chromium keeps a no-store page out of its back/forward cache, so Back from a result
+    # ran the whole search again. no-cache still never reuses it without asking; private keeps it off proxies.
+    response.headers["Cache-Control"] = "private, no-cache"
     return response
 
 
 async def _search_page(request: Request, q: str, tab: str, p: int, full: bool, about: str, ai: AIService, session):
     yield templates.get_template("search.html").render(
-        {"request": request, "q": " ".join(q.split()) if q.strip() else q, "tab": tab, "ai_view": full, "open_ended": True})
+        {"request": request, "q": " ".join(q.split()) if q.strip() else q, "tab": tab, "ai_view": full, "open_ended": True,
+         "starting": local_starting()})
     context = await _search_context(request, q, tab, p, full, about, ai, session)
-    yield templates.get_template("search_main.html").render({"request": request, **context})
     view: views.View = context["v"]
+    _warm_lazy(request, view)  # the strips the results page shows start now, not after the panel
+    yield templates.get_template("search_main.html").render({"request": request, **context})
     if view.pending:
         # The results are up; the knowledge panel follows when Wikipedia answers.
         try:
@@ -304,10 +323,41 @@ async def _search_page(request: Request, q: str, tab: str, p: int, full: bool, a
         except Exception as exc:  # the page is already readable; a failed panel just doesn't appear
             log.warning("knowledge panel failed: %s", type(exc).__name__)
         else:
+            _warm_lazy(request, view)
             context["ai"] = ai.info(session, _snapshot(ai, session, view))
             _record(request, view, q, tab, full, context["chosen"])
             yield templates.get_template("search_late.html").render({"request": request, **context})
     yield "</body>\n</html>\n"
+
+
+def _warm_lazy(request: Request, view: views.View) -> None:
+    """Start what the page's lazy rows will ask for (see warm.py): strip searches, the news cards'
+    pictures, cast, filmography and works. Each joins a running task or a cache when asked."""
+    lazy, searx, ext, q = view.lazy or {}, request.app.state.searx, request.app.state.ext, view.q
+    for kind in ("images", "news", "videos"):
+        if lazy.get(kind):
+            warm.start(("strip", kind, q.casefold()), (lambda kind=kind: _strip_then_pictures(searx, kind, q)))
+    if works := lazy.get("works"):
+        warm.start(("works", works["qid"], works["role"]), lambda: wiki.works(ext, works["qid"], works["role"]))
+    if cast := lazy.get("cast"):
+        media, tmdb = cast["media"], str(cast["tmdb"] or "")
+        if _QID.fullmatch(cast["qid"]) and media in ("movie", "tv") and _TMDB_ID.fullmatch(tmdb):
+            warm.start(("cast", cast["qid"], media, tmdb), lambda: _cast(ext, cast["qid"], media, tmdb))
+    if films := lazy.get("filmography"):
+        tmdb = str(films["tmdb"] or "")
+        if _QID.fullmatch(films["qid"]) and _TMDB_ID.fullmatch(tmdb):
+            warm.start(("films", films["qid"], tmdb), lambda: _films(ext, films["qid"], tmdb))
+
+
+NEWS_SHOWN = 10  # cards in a news strip (archer.js)
+
+
+async def _strip_then_pictures(searx: SearXNG, kind: str, q: str) -> None:
+    resp = await searx.search(q, kind)
+    if kind == "news":
+        # The cards that came without a picture will ask for the article's share image.
+        for r in [r for r in resp.results if not r.thumbnail and not r.img_src][:NEWS_SHOWN]:
+            warm.start(("lead", r.url), lambda url=r.url: lead_image(url))
 
 
 def _snapshot(ai: AIService, session, view: views.View):
@@ -336,7 +386,8 @@ async def _search_context(request: Request, q: str, tab: str, p: int, full: bool
         # A meaning picked from "Other meanings" before is what this name means to you.
         about = store.meaning(q)
     # AI Mode's page is built around the panel and its evidence, so it waits for the panel.
-    view = (await views.build(request.app.state.searx, request.app.state.ext, q, tab, p, about, defer=not full)
+    view = (await views.build(request.app.state.searx, request.app.state.ext, q, tab, p, about, defer=not full,
+                              on_hero=lambda early: _warm_lazy(request, early))
             if q.strip() else views.View("", "all", 1, classify("")))
     view.remembered = about if about and not chosen else ""
     personal = await _personal_view(request, view)
@@ -606,10 +657,18 @@ async def api_portraits(request: Request, t: list[str] = Query([], max_length=6)
         return JSONResponse({})
 
 
+def _cast(ext: httpx.AsyncClient, qid: str, media: str, tmdb: str):
+    return credits.cast(ext, qid, media, tmdb, settings.tmdb_api_key)
+
+
+def _films(ext: httpx.AsyncClient, qid: str, tmdb: str):
+    return credits.filmography(ext, qid, tmdb, settings.tmdb_api_key)
+
+
 @app.get("/api/works")
 async def api_works(request: Request, qid: str, role: str) -> JSONResponse:
     try:
-        return JSONResponse(await wiki.works(request.app.state.ext, qid, role))
+        return JSONResponse(await warm.shared(("works", qid, role), lambda: wiki.works(request.app.state.ext, qid, role)))
     except (httpx.HTTPError, ValueError, KeyError):
         return JSONResponse([])
 
@@ -624,7 +683,7 @@ async def api_cast(request: Request, qid: str, media: str = "movie", tmdb: str =
     if not _QID.fullmatch(qid) or media not in ("movie", "tv") or not _TMDB_ID.fullmatch(tmdb):
         return JSONResponse({"error": "bad request"}, status_code=400)
     try:
-        return JSONResponse(await credits.cast(request.app.state.ext, qid, media, tmdb, settings.tmdb_api_key))
+        return JSONResponse(await warm.shared(("cast", qid, media, tmdb), lambda: _cast(request.app.state.ext, qid, media, tmdb)))
     except (httpx.HTTPError, ValueError, KeyError, TypeError):
         return JSONResponse({"cast": [], "crew": [], "error": "unavailable"})
 
@@ -635,7 +694,7 @@ async def api_filmography(request: Request, qid: str, tmdb: str = "") -> JSONRes
     if not _QID.fullmatch(qid) or not _TMDB_ID.fullmatch(tmdb):
         return JSONResponse({"error": "bad request"}, status_code=400)
     try:
-        return JSONResponse(await credits.filmography(request.app.state.ext, qid, tmdb, settings.tmdb_api_key))
+        return JSONResponse(await warm.shared(("films", qid, tmdb), lambda: _films(request.app.state.ext, qid, tmdb)))
     except (httpx.HTTPError, ValueError, KeyError, TypeError):
         return JSONResponse({"items": [], "error": "unavailable"})
 
@@ -654,7 +713,7 @@ async def api_news_thumb(request: Request, url: str = Query(..., min_length=8, m
     Only this page's own scripts may ask; the reader only connects to public addresses."""
     if request.headers.get("sec-fetch-site", "same-origin") != "same-origin":
         return JSONResponse({}, status_code=403)
-    return JSONResponse({"thumb": await lead_image(url)})
+    return JSONResponse({"thumb": await warm.shared(("lead", url), lambda: lead_image(url))})
 
 
 @app.get("/api/lyrics")

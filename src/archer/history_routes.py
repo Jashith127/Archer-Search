@@ -119,6 +119,22 @@ async def clear(request: Request, body: Clear):
     return JSONResponse({"cleared": body.range, "stats": history(request).stats()})
 
 
+@router.post("/import")
+async def import_browser(request: Request):
+    """Import the browser's history now ("Sync now" in the companion app's Privacy pane)."""
+    guard(request, ai_service(request))
+    from archer import browser_history
+    if not browser_history.enabled():
+        raise HTTPException(400, "Turn on Learn from browser history first." if settings.history else "History is paused.")
+    result = await asyncio.to_thread(browser_history.sync, history(request))
+    if result is None:
+        raise HTTPException(409, "An import is already running.")
+    if "error" in result:
+        raise HTTPException(502, result["error"])
+    await personalizer(request).prepare()
+    return JSONResponse({"imported": result, "stats": history(request).stats()})
+
+
 @router.post("/unrelated")
 async def unrelated(request: Request, body: Unrelate):
     """"Not related": this past search or page never shows for this search again."""

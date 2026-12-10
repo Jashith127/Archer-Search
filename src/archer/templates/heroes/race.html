@@ -12,7 +12,7 @@
   <div class="hero-head">
     <div class="hero-head-main">
       {{ hero_badge(e.badge.icon, e.badge.label, extra=(r.year|string if r.year else "")) }}
-      <h1 class="hero-title">{{ e.title }}</h1>
+      <h1 class="hero-title" title="{{ e.title }}">{{ e.title|display_title }}</h1>
       {% if e.description %}<p class="hero-sub">{{ e.description[:1]|upper }}{{ e.description[1:] }}</p>{% endif %}
       {% if e.others %}
       <nav class="hero-meanings" aria-label="Other meanings">

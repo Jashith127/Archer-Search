@@ -79,7 +79,8 @@ def client():
 
 
 def hero_title(html):
-    return html.split('class="hero-title">')[1].split("<")[0]
+    # The full Wikipedia title (the heading shows it without "(film)"; see app._display_title).
+    return html.split('class="hero-title" title="')[1].split('"')[0]
 
 
 def test_kind_words_become_a_hint():

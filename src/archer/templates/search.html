@@ -31,7 +31,7 @@
 
 <div class="wrap serp-wait" role="status" aria-label="Searching">
   <p class="serp-wait-status">
-    <span class="serp-wait-msg"><span>Searching the web</span><span>Still searching · some engines are slow to answer</span><span>Taking longer than usual</span></span>
+    <span class="serp-wait-msg"><span>{% if starting %}Starting SearXNG · the first search after launch takes a few seconds{% else %}Searching the web{% endif %}</span><span>Still searching · some engines are slow to answer</span><span>Taking longer than usual</span></span>
   </p>
   {#- A quiet cousin of AI Mode's pixel skeleton (pixelSkeleton in archer.js): lines of the mark's
       rounded-square dots with one slow sweep shared by every line, at a fraction of its ink.

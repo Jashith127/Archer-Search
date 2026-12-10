@@ -126,3 +126,14 @@ def test_home_has_the_shared_form_and_plain_search_fallback(client):
     assert 'data-searchbox' in html
     assert 'action="/search" method="get"' in html
     assert 'autofocus' in html
+
+
+def test_automatic_suggestions_keep_typing_off_searxngs_engines(monkeypatch):
+    from archer import websearch
+    from archer.config import settings
+    monkeypatch.setattr(settings, "suggest_provider", "auto")
+    for provider, source in (("searxng", "google"), ("google", "google"), ("duckduckgo", "duckduckgo"), ("brave", "duckduckgo")):
+        monkeypatch.setattr(settings, "search_provider", provider)
+        assert websearch.suggestion_source() == source
+    monkeypatch.setattr(settings, "suggest_provider", "searxng")
+    assert websearch.suggestion_source() == "searxng"

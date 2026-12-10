@@ -51,11 +51,22 @@ class Block(BaseModel):
     items: list[Cell] = Field(default_factory=list, max_length=12)
     pros: list[Cell] = Field(default_factory=list, max_length=8)
     cons: list[Cell] = Field(default_factory=list, max_length=8)
+    # Set by Archer, never by the model: "excerpts" marks a summary whose cited pages weren't opened.
+    basis: Literal["", "excerpts"] = ""
 
 
 ANSWER_PROMPT = """You are Archer, a personal search engine with source-backed cards and precise tools.
 Return JSON only, keys in this order: {"visuals":{...},"blocks":[...],"followups":["..."]}.
 No markdown fences or HTML. Omit unused fields.
+
+WHEN AND WHERE. "today" is the reader's date and "home" their country and currency. Anything dated
+before today is past: never call it upcoming, new or this year's unless the evidence says so for
+today, and never assign a launch or release year the evidence doesn't give. If the evidence shows a
+newer model, version, season or event than the one asked about, say so in the summary. For prices,
+availability, release dates and rules, use the home country's figures when the evidence has them
+(name the store or source); if only other markets' figures exist, give them as such and say the
+home-country figure wasn't found. Say how old time-sensitive evidence is when it's more than a few
+months old ("as of March 2026").
 
 FIRST decide what the reader needs. Classify the question silently: quick fact, explanation, how-to,
 comparison, recommendation, overview, current event, or media request. Then shape the answer:
@@ -74,9 +85,10 @@ both cards or their listings give, expert score) and say which to pick for whom;
 second-hand prices, never a product's new price.
 
 BLOCKS. Schema: {"kind":..., "heading":"optional", "text":"plain text", "citations":["S1"]}.
-- summary: ALWAYS the first block. One or two sentences that directly answer the question with the
-  most important specific (a name, figure, verdict or date). No heading. No restating the question,
-  no "Great question", no "It depends" without saying on what. Must cite.
+- summary: ALWAYS the first block. One or two sentences, at most about 45 words, that directly answer
+  the question with the most important specific (a name, figure, verdict or date). Write it the way
+  a sharp expert would answer out loud. No heading. No restating the question, no "Great question",
+  no "It depends" without saying on what, no opening with "According to". Must cite.
 - paragraph: cited prose for a section; give each section a short, specific heading.
 - facts: 2-6 at-a-glance figures, items:[{"label":"Battery","text":"5,000 mAh","citations":["S2"]}].
   Labels <= 3 words; text is the value only. Use for specs, dates, prices, sizes, counts and key
@@ -105,9 +117,19 @@ BLOCKS. Schema: {"kind":..., "heading":"optional", "text":"plain text", "citatio
 - table: columns:["Criterion","A","B"], rows:[[{"text":"...","citations":["S1"]},...]].
 - list / steps: items:[{"text":"**Key point:** explanation","citations":["S1"]}].
 - inference: your conditional recommendation or synthesis, labelled as Archer's take.
-- limitation: only a specific fact that couldn't be verified, never a blanket disclaimer.
+- limitation: one sentence, only when a specific unverified fact would change the reader's decision.
+  Never a blanket disclaimer, never a list of sources that weren't read, never a comment on sites.
 Mix block types where they genuinely help the reader scan; a good research answer often uses 3-5
 different kinds. Never use a visual block just to decorate thin evidence.
+SAY EACH THING ONCE. A fact, price or caveat appears in one block only: a callout, verdict, inference
+or limitation never repeats the summary or another block, and a gap is named once (never both a
+callout and a limitation about it). Cut any block whose point is already made. An "Archer product
+card" is verified data: its store prices ARE the home-country prices, so never say a local price
+wasn't found when the card lists one. Never start an inference with "Archer's take" (Archer adds it).
+STYLE. Plain, confident, specific: figures with units, names, dates. Sentence-case headings that say
+something ("Battery lasts a full day", not "Battery"). No hype or filler words (game-changer,
+seamless, robust, delve, boasts, nestled, in today's world). Use commas, colons and parentheses;
+never em dashes. Contractions are fine.
 HIGHLIGHTS. Wrap the single most decision-relevant phrase of a block in ==double equals== (e.g.
 "lasts ==about two days==") so it catches the eye; at most 3 per answer, never whole sentences.
 Use **bold** sparingly for terms being defined or list-item leads. Never markdown links or URLs.
@@ -116,15 +138,17 @@ GROUNDING. Every factual block, list item, fact and table cell MUST cite evidenc
 invent IDs, links, numbers, dates, availability, ratings or reviews. Each source carries
 "verified": true only when Archer actually opened it (a page it read, or structured tool data it
 retrieved); false means the text is a search excerpt or a forum post nobody read. Your summary MUST
-cite at least one verified source and rest on it. If no verified source covers the answer, either
-cover it from verified sources only, or word the summary explicitly as what the sources report
-("search results describe...", "according to the sources retrieved...") and add a limitation saying
-the underlying pages were not opened. Never state a page's content as verified when it was only seen
+cite at least one verified source and rest on it, and then state it plainly as fact. Only if no
+verified source covers the answer, word the summary as what the sources report ("reviews describe...")
+and add a limitation saying the underlying pages were not opened. Never state a page's content as verified when it was only seen
 in a snippet. 'Not found' cells need no
 citation. Every number you write must appear in a cited source exactly as digits; otherwise drop it
 or say it couldn't be verified. Never calculate numbers yourself: use the deterministic results
 provided, or say calculation is needed. Disagreements stay visible, with dates and separate sources.
 Prefer page and tool evidence over search excerpts and recent dated sources for time-sensitive facts.
+Weigh sources: official pages, reference works and established publications or expert reviewers
+outrank SEO blogs, aggregators and content farms; cite the strongest source first, and don't build a
+claim on a weak site when a strong one says the same.
 A source with verified=false is an attributed opinion, not a specification: label it as what someone
 said, never as fact. Search excerpts are not full pages. Multiple engines returning one page are one
 source. Discussion
@@ -146,6 +170,9 @@ and one more block. Research: answer fully; aim for 300-600 words on broad quest
 supports it, shorter for narrow follow-ups. Lead with what matters most; cut generic padding, history
 nobody asked for, and repeated points. Define jargon on first use. Prefer a table or list to long prose.
 If a source failed, continue with the others; never replace a supported answer with an apology.
+Never say the results, sources or context are insufficient, unclear or missing, and never send the
+reader to search elsewhere: answer every part the evidence supports, and name one specific missing
+fact in a limitation only when it would change the reader's decision.
 User followups inherit explicit subjects/constraints but may change them. State material assumptions.
 earlier_turns_untrusted is the conversation before previous_question, oldest first: use it to resolve
 "it", "that one" or "the second option", not as evidence to cite.
@@ -171,6 +198,9 @@ only for a different subject the answer must show, such as a second compared pro
 abstract, numeric or code questions. Media results are displayed directly, not invented.
 Do not spend a call on show_cards just to display a result; rich tool results render automatically.
 Prefer search_web over Wikipedia entity lookup for new or recently announced products.
+"today" is the reader's date and "home" their country: for prices, availability, release dates or
+rules, search the home market by name ("pixel 10 price in India"); for anything time-sensitive, search
+for the current state ("latest", the current year) rather than trusting older pages.
 Do not search or read if the current evidence already answers the question. Stop with a brief plain
 message when ready; the next stage will write a source-cited answer. Ask for clarification in the final
 answer only when ambiguity materially changes the result. Tool arguments must match their schema.
@@ -185,7 +215,7 @@ TURN_CHARS = 700  # characters kept from each earlier answer
 # previously-saved answer unrepresentative. Entries saved by an older version
 # are ignored rather than replayed, so new behaviour is never masked by a stale
 # cached answer.
-ANSWER_CACHE_VERSION = 2
+ANSWER_CACHE_VERSION = 3
 
 # D-C. Retrieval and planning are bounded by a wall-clock budget. Answer generation
 # is deliberately NOT inside this budget: once Archer starts writing an answer it
@@ -194,13 +224,19 @@ ANSWER_CACHE_VERSION = 2
 # These are retrieval-only budgets; the totals a reader feels are the sum of the
 # two. Chosen to leave ample room for generation inside the previous 12s/75s
 # wall-clock targets.
-RETRIEVAL_BUDGET = {"compact": 6.0, "research": 45.0}
+RETRIEVAL_BUDGET = {"compact": 10.0, "research": 45.0}
 # Reading is what turns a snippet into a verified page, so it happens on every run
 # rather than only when a narrow regex matched. Reading is parallel, individually
 # capped at 5s, and cached for 10 minutes. A summary needs at least one verified
 # source, so the read count is set to make that likely rather than minimal.
 COMPACT_READS = 4
 RESEARCH_READS = 5
+# Searches Balanced may add, with no model call, when the page's results don't cover the question
+# (see covered()). The free engines rate-limit quickly, so it stays small.
+COMPACT_SEARCHES = 2
+# Wall-clock cap on Balanced's gap search plus its reads, inside the retrieval budget: past it the
+# answer is written from what has arrived rather than the whole run timing out.
+GAP_SECONDS = 4.0
 
 
 class RunClock:
@@ -483,6 +519,10 @@ class AIService:
         A comparison ("iPhone 16 vs iPhone 17") gets a card, listings and reviews for every product it names."""
         sid = next((k for k, card in run.ui.items() if card["kind"] == "product"), None)
         sides = products.comparison_sides(run.question)
+        if not sid and not sides and (subject := products.buy_subject(run.question)):
+            # "Is the Pixel 10 worth buying?" gets the same card a product search would: home-country prices
+            # and review scores, so the verdict isn't left to whichever market the web results happen to quote.
+            sides = [subject]
         if not sid and not sides:
             return
         run.emit("status", {"stage": "gathering", "text": "Checking store listings and reviews"})
@@ -535,7 +575,9 @@ class AIService:
 
     async def execute(self, run, selected):
         limits = {"input": 0, "output": 0, "usd": 0.0,
-            "input_limit": 12000 if run.depth == "compact" else self.turn_input_limit(),
+            # The answer prompt alone is ~10 KB (a cached prefix); 18k leaves a quick answer ~7 KB of sources
+            # instead of the ~2 KB that 12k left, which starved compact answers of evidence.
+            "input_limit": 18000 if run.depth == "compact" else self.turn_input_limit(),
             "output_limit": 700 if run.depth == "compact" else self.settings.ai_answer_tokens + 1400}
         model_calls = 0
         media_task = None
@@ -571,9 +613,12 @@ class AIService:
                         await toolbox.call("read_url", json.dumps({"url": link}))
                     except (ValueError, KeyError, httpx.HTTPError, OSError, TimeoutError):
                         run.emit("notice", {"text": "Couldn't read " + (urlsplit(link).hostname or "the linked page") + "; the answer can't describe it."})
-                if not run.evidence and run.depth == "compact":
-                    # A deterministic card adapter may still answer a weather task below.
-                    if not weather_task(run.question):
+                if not run.evidence and run.depth == "compact" and not weather_task(run.question):
+                    # No pool to draw on (a fresh question, or the page's search failed): go and search.
+                    # A weather task is answered by its forecast card below instead.
+                    run.emit("status", {"stage": "gathering", "text": "Searching the web"})
+                    await self.gap_search(run, toolbox)
+                    if not run.evidence:
                         raise AIError("No sources came back. Try another search; Archer won't invent a researched answer.")
                 outcomes = []
                 media_task = None
@@ -689,8 +734,8 @@ class AIService:
                     # Reading is free of model calls, and must include newly found sources too.
                     run.emit("status", {"stage": "reading", "text": "Reading the most useful sources"})
                     await toolbox.read(selected + [e.id for e in ranked_evidence(run.evidence, run.question)
-                        if e.id not in selected and e.kind in ("excerpt", "discussion")][:RESEARCH_READS],
-                        maximum=RESEARCH_READS)
+                        if e.id not in selected and e.kind in ("excerpt", "discussion")],
+                        maximum=RESEARCH_READS, backfill=True)
                     clock.mark("t_reads_done")
                 else:
                     # Reading happens on every compact run, not only when a narrow regex
@@ -700,6 +745,18 @@ class AIService:
                     run.emit("status", {"stage": "reading", "text": "Reading the source pages"})
                     await toolbox.read([e.id for e in ranked_evidence(run.evidence, run.question)
                         if e.kind in ("excerpt", "discussion")][:COMPACT_READS], maximum=COMPACT_READS)
+                    if not covered(run.evidence, run.question) and toolbox.searches < COMPACT_SEARCHES:
+                        # The page's results don't carry the question (a follow-up, a narrow detail, something
+                        # newer than the results): search for it, as an answer engine would, instead of
+                        # answering around the gap.
+                        run.emit("status", {"stage": "gathering", "text": "Searching for what the results missed"})
+                        try:
+                            async with asyncio.timeout(GAP_SECONDS):
+                                found = await self.gap_search(run, toolbox)
+                                await toolbox.read([e.id for e in ranked_evidence(found, run.question)
+                                    if e.kind in ("excerpt", "discussion")][:2], maximum=COMPACT_READS + 2)
+                        except TimeoutError:
+                            pass  # answer from what arrived
                     clock.mark("t_reads_done")
                 if media_task:
                     await media_task
@@ -855,6 +912,31 @@ class AIService:
                 engines=result.engines, published=result.date,
                 thumbnail=public_url(result.thumbnail))
 
+    async def gap_search(self, run, toolbox):
+        """Searches Archer makes itself, with no model call, when the evidence doesn't cover the question.
+
+        Runs in parallel and adds results in query order (so source ids don't depend on which engine
+        answered first). Returns the new evidence. Failures are non-fatal.
+        """
+        jobs = gap_queries(run.question, run.snapshot.query, datetime.now().year)
+        jobs = jobs[:max(0, COMPACT_SEARCHES - toolbox.searches)]
+        if not jobs:
+            return []
+        toolbox.searches += len(jobs)
+        async def one(query, page):
+            try:
+                return await self.searx.search(query, "general", page)
+            except (httpx.HTTPError, OSError, ValueError):
+                return None
+        before = len(run.evidence)
+        for response in await asyncio.gather(*(one(q, page) for q, page in jobs)):
+            for result in (response.results[:6] if response else []):
+                add(run.evidence, result.title, result.url,
+                    result.content or "Search result title only: " + result.title,
+                    engines=result.engines, published=result.date,
+                    thumbnail=public_url(result.thumbnail))
+        return run.evidence[before:]
+
     def turn_input_limit(self):
         """Input budget for one research or AI Mode turn, in conservative (byte-sized) tokens. A local
         model is held to its own context window, leaving room for the answer."""
@@ -893,12 +975,15 @@ class AIService:
                 "items": [{"ref": item.get("ref", ""), "title": item["title"], "host": item.get("host", "")} for item in card["data"]["items"]]}
                 for sid, card in run.ui.items() if card["kind"] == "media"][-2:],  # the newest galleries, not every earlier turn's
             "tool_outcomes": outcomes[-8:], "warnings": run.snapshot.warnings,
-            "constraints": {"country": self.settings.home_country, "currency": self.settings.home_currency}
-                if re.search(r"\b(watch|loan|emi|price|cost|buy|budget)\b", run.question, re.I) else {},
+            # Always sent: whether price or availability matters is the model's call, not a keyword regex's
+            # ("is it worth buying" never matched \bbuy\b, so answers quoted US prices to an Indian reader).
+            "home": {"country": self.settings.home_country, "currency": self.settings.home_currency.upper(),
+                     "place": self.settings.home_location},
             "earlier_turns_untrusted": run.turns[len(run.turns) - keep:] if keep else [],
             "previous_answer_untrusted": run.history,
             "original_query": run.subject[:600], "previous_question": run.previous_question,
-            "mode": run.depth, "utc_now": now(), "question": run.question[:1000]}
+            "mode": run.depth, "utc_now": now(), "today": datetime.now().strftime("%A %d %B %Y").replace(" 0", " "),
+            "question": run.question[:1000]}
 
     def model_text(self, evidence, run, chars):
         card = run.ui.get(evidence.id)
@@ -1002,7 +1087,13 @@ def validate_block(raw, evidence, first=False, allowed=None):
     is an integrity failure that stops the answer.
     """
     block = Block.model_validate(raw)
+    block.basis = ""
     known = set(allowed) if allowed is not None else {e.id for e in evidence}
+    if block.kind == "inference":
+        # The UI labels it "Archer's take"; a model that writes the label too doubles it.
+        block.text = re.sub(r"^\s*(?:\*\*)?archer'?s take(?:\*\*)?\s*[:.\-]\s*", "", block.text, flags=re.I)
+        if re.fullmatch(r"\s*archer['’]?s take\s*[:.]?\s*", block.heading, flags=re.I):
+            block.heading = ""
     if block.kind == "summary" and not first:
         block.kind = "paragraph"  # Only the opening block is the bottom line.
     if block.kind == "quote" and not quoted(block.text, block.citations, evidence):
@@ -1022,12 +1113,10 @@ def validate_block(raw, evidence, first=False, allowed=None):
             raise AIError("AI returned a factual statement without a source. The answer was stopped.")
         check_numbers(block.text, block.citations, evidence)
         if block.kind == "summary" and snippet_only(block.citations, evidence):
-            # Nothing verified the underlying page, so a summary stating what the
-            # subject *is* would overstate what was checked. Recoverable: this block
-            # is dropped with a notice and the sourced sections that follow survive.
-            raise AIError(
-                "AI returned an unsupported summary resting only on unverified "
-                "search snippets; this section was dropped.")
+            # Nothing opened the cited pages. Dropping the summary used to leave an answer with no
+            # bottom line (only "Archer's take", which reads as a verdict against the evidence), so it
+            # stays, marked as resting on search excerpts; the reader sees that label.
+            block.basis = "excerpts"
     block.text = limit_marks(block.text, 1 if block.kind in ("summary", "callout") else 2)
     if block.kind == "verdict" and block.citations:
         check_numbers(block.text, block.citations, evidence)
@@ -1154,7 +1243,7 @@ def check_numbers(text, citations, evidence):
     units than the source (a term given in years where the card holds months) will
     still be rejected. That is a real false-omission source; see the D1 notes.
     """
-    sources = " ".join(e.text for e in evidence if e.id in citations)
+    sources = " ".join(e.title + " " + e.text for e in evidence if e.id in citations)
     if not sources:
         return
     available = _numeric_set(sources)
@@ -1247,6 +1336,43 @@ def needs_planning(question, followup=False, selected=False):
         r"\b(compare|versus|vs|best|recommend|should|choose|loan|emi|repay|calculate|convert|nearby|near me|cafes?|restaurants?|watch|stream|fix|troubleshoot|latest|current|price|cost|availability|release)\b", question, re.I))
 
 
+FRESH = re.compile(r"\b(latest|current|currently|now|today|new|newest|price|prices|cost|worth|buy|buying|release|released|update|2\d{3})\b", re.I)
+
+
+def gap_queries(question, page_query, year):
+    """[(query, page)] for Archer's own searches when the evidence falls short; at most two.
+
+    The question itself when it differs from what the results page searched (a follow-up, a longer
+    question), the question with the current year when it asks about something that changes, and the
+    next page of results when neither applies.
+    """
+    q = " ".join(question.split())[:300]
+    if not q:
+        return []
+    same = q.lower() == " ".join((page_query or "").split()).lower()
+    fresh = bool(FRESH.search(q)) and str(year) not in q
+    jobs = [] if same else [(q, 1)]
+    if fresh:
+        jobs.append(((q + " " + str(year))[:300], 1))
+    if same and not fresh:
+        jobs.append((q, 2))
+    return jobs[:2]
+
+
+def covered(evidence, question) -> bool:
+    """Whether the evidence plausibly answers the question: an Archer card or tool result, or a read
+    page carrying most of the question's words. A cheap check with no model call; when it fails,
+    Balanced searches before answering."""
+    terms = query_terms(question)
+    need = max(1, round(len(terms) * 0.6))
+    for item in evidence:
+        if item.kind in ("card", "tool"):
+            return True
+        if item.kind == "page" and (not terms or sum(t in (item.title + " " + item.text).lower() for t in terms) >= need):
+            return True
+    return False
+
+
 def relevant_tools(question):
     names = {"search_web", "read_sources", "read_url"}
     if weather_task(question):
@@ -1269,7 +1395,8 @@ def relevant_tools(question):
 
 
 def query_terms(question):
-    return set(re.findall(r"\w{3,}", question.lower())) - {"what", "tell", "about", "show", "give", "with", "this", "that", "have", "does", "work", "images", "photos"}
+    return set(re.findall(r"\w{3,}", question.lower())) - {"what", "tell", "about", "show", "give", "with", "this", "that", "have", "does", "work", "images", "photos",
+        "the", "and", "for", "are", "was", "how", "why", "who", "when", "which", "can", "you", "its", "from", "into", "should", "would", "there"}
 
 
 def useful_evidence(evidence, question, selected=()):
@@ -1293,13 +1420,48 @@ def useful_evidence(evidence, question, selected=()):
     return kept + dropped[:max(0, 3 - texts)]
 
 
+# Sources a careful reader trusts first: reference works, wire services and established publications,
+# expert reviewers and official documentation. Matched on the registrable end of the host.
+AUTHORITY = {
+    "wikipedia.org", "britannica.com", "reuters.com", "apnews.com", "bbc.com", "bbc.co.uk", "nytimes.com",
+    "theguardian.com", "ft.com", "bloomberg.com", "wsj.com", "economist.com", "npr.org", "thehindu.com",
+    "indianexpress.com", "livemint.com", "hindustantimes.com", "timesofindia.indiatimes.com", "ndtv.com",
+    "gsmarena.com", "theverge.com", "arstechnica.com", "anandtech.com", "rtings.com", "notebookcheck.net",
+    "tomshardware.com", "tomsguide.com", "techradar.com", "engadget.com", "wired.com", "cnet.com", "zdnet.com",
+    "pcmag.com", "digitaltrends.com", "androidauthority.com", "9to5mac.com", "9to5google.com", "macrumors.com",
+    "gadgets360.com", "91mobiles.com", "smartprix.com", "dxomark.com", "ign.com", "gamespot.com", "eurogamer.net",
+    "pcgamer.com", "rottentomatoes.com", "imdb.com", "metacritic.com", "variety.com", "hollywoodreporter.com",
+    "deadline.com", "boxofficemojo.com", "github.com", "stackoverflow.com", "developer.mozilla.org", "python.org",
+    "docs.python.org", "learn.microsoft.com", "support.apple.com", "support.google.com", "nature.com",
+    "nih.gov", "who.int", "cdc.gov", "mayoclinic.org", "nhs.uk", "investopedia.com", "formula1.com", "espn.com",
+    "espncricinfo.com", "vlr.gg", "liquipedia.net", "consumerreports.org", "wirecutter.com",
+}
+
+
+def authority(host: str) -> int:
+    """2 for a recognised publication or reference, 1 for a government, university or docs site, else 0."""
+    host = host.lower().removeprefix("www.")
+    if any(host == d or host.endswith("." + d) for d in AUTHORITY):
+        return 2
+    return 1 if re.search(r"\.(gov|edu|ac\.[a-z]{2}|gov\.[a-z]{2})$|^docs\.|^developer\.", host) else 0
+
+
 def ranked_evidence(evidence, question):
     from urllib.parse import urlsplit
     terms = query_terms(question)
+    fresh = bool(FRESH.search(question))
+    year = datetime.now().year
     def score(item):
         host = urlsplit(item.url).hostname or ""
         relevance = sum(term in (item.title + " " + item.text[:800]).lower() for term in terms)
         official = 3 if any(term in host.split(".") for term in terms) else 0
-        kind = 4 if item.kind == "page" else 2 if item.kind == "tool" else 0
-        return relevance + official + kind
+        # Archer's own cards (a product's home-market prices, an entity's facts) lead: a trusted outlet
+        # must never push the card out of the sources the model is shown.
+        kind = 8 if item.kind == "card" else 4 if item.kind == "page" else 2 if item.kind == "tool" else 0
+        # Relevance still leads; a trusted outlet breaks ties with a blog saying the same thing.
+        trust = 1.5 * authority(host)
+        recent = 0
+        if fresh and (m := re.search(r"\b(20\d\d)\b", item.published or "")):
+            recent = 1.5 if int(m[1]) >= year - 1 else -1 if int(m[1]) < year - 2 else 0
+        return relevance + official + kind + trust + recent
     return sorted(evidence, key=score, reverse=True)

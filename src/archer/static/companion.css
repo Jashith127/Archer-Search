@@ -23,7 +23,7 @@ body.companion { min-height: 100vh; }
 .companion input:focus-visible, .companion select:focus-visible { outline: 0; }
 .c-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .c-empty { margin: 0; padding: 14px 0; color: var(--text-3); font-size: 13px; }
-.c-meter-label, .c-stat-k, .w-kicker { font: 500 11px/1.3 var(--mono); text-transform: uppercase; letter-spacing: .08em; color: var(--text-3); }
+.c-meter-label, .c-stat-k, .w-kicker { font: 500 12.5px/1.3 var(--font); color: var(--text-3); }
 
 /* A green cell that breathes: Archer is running. */
 .c-live { flex: none; width: 7px; height: 7px; border-radius: 2px; background: var(--c-ok); box-shadow: 0 0 0 3px var(--tip-soft); animation: c-breathe 2.4s ease-in-out infinite; }
@@ -49,7 +49,7 @@ body.companion { min-height: 100vh; }
 .c-pane > .hero + *, .c-pane > .c-greet + *, .c-pane > .c-group-head + * { margin-top: 0; }
 .c-pane > .c-list--attached { margin-top: 12px; }
 .c-group-head { margin-bottom: 12px; }
-.c-group-head h2 { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--text-2); font: 500 11px/1.3 var(--mono); text-transform: uppercase; letter-spacing: .08em; }
+.c-group-head h2 { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--text-2); font: 500 12.5px/1.3 var(--font); }
 .c-group-head h2 svg { width: 14px; height: 14px; color: var(--text-3); }
 .c-group-head p { margin: 5px 0 0; color: var(--text-3); font-size: 13px; line-height: 1.5; }
 .c-foot { margin: 12px 0 0; color: var(--text-3); font-size: 12.5px; line-height: 1.55; }
@@ -93,7 +93,7 @@ body.companion { min-height: 100vh; }
 .c-label p a { color: var(--text-2); text-decoration: underline; text-decoration-color: var(--c-line-3); text-underline-offset: 2px; }
 .c-getkey { display: inline-block; margin-top: 6px; color: var(--text); font-size: 13px; font-weight: 600; }
 .c-path { display: block; width: max-content; max-width: 100%; margin-top: 8px; overflow-wrap: anywhere; color: var(--text-2); font-size: 11.5px !important; }
-.c-tag { display: inline-flex; align-items: center; height: 17px; padding: 0 5px; border: 1px solid rgba(226, 189, 120, .35); border-radius: 4px; color: var(--c-warn); font: 500 9.5px var(--mono); text-transform: uppercase; letter-spacing: .06em; }
+.c-tag { display: inline-flex; align-items: center; height: 17px; padding: 0 5px; border: 1px solid rgba(226, 189, 120, .35); border-radius: 4px; color: var(--c-warn); font: 500 12px var(--font); }
 .c-note { color: var(--c-warn) !important; }
 .c-error { margin: 5px 0 0 !important; color: var(--c-bad) !important; font-size: 12.5px !important; }
 .c-control { display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; }
@@ -108,7 +108,7 @@ body.companion { min-height: 100vh; }
 .c-result.is-busy::before { width: 9px; height: 9px; border: 1.5px solid var(--text-3); border-top-color: transparent; border-radius: 50%; background: none; animation: c-spin .7s linear infinite; }
 @keyframes c-spin { to { transform: rotate(360deg); } }
 
-.c-advanced > summary { display: flex; align-items: center; gap: 9px; padding: 14px 0; list-style: none; color: var(--text-2); font: 500 11px/1.3 var(--mono); text-transform: uppercase; letter-spacing: .08em; cursor: pointer; }
+.c-advanced > summary { display: flex; align-items: center; gap: 9px; padding: 14px 0; list-style: none; color: var(--text-2); font: 500 12.5px/1.3 var(--font); cursor: pointer; }
 .c-advanced > summary::-webkit-details-marker { display: none; }
 .c-advanced > summary svg { display: none; }
 .c-advanced > summary::after { content: ""; width: 6px; height: 6px; margin: 0 4px 3px auto; border-right: 1.5px solid var(--text-3); border-bottom: 1.5px solid var(--text-3); transform: rotate(45deg); transition: transform .15s; }
@@ -168,7 +168,7 @@ body.companion { min-height: 100vh; }
 .c-switch { flex: none; width: 16px; height: 16px; margin: 0; accent-color: #e5e5e5; cursor: pointer; }
 .c-switch:disabled { opacity: .45; cursor: default; }
 
-.c-badge { display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border: 1px solid var(--border); border-radius: 5px; color: var(--text-3); font: 500 10px var(--mono); font-style: normal; text-transform: uppercase; letter-spacing: .06em; white-space: nowrap; }
+.c-badge { display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border: 1px solid var(--border); border-radius: 5px; color: var(--text-3); font: 500 12px var(--font); font-style: normal; white-space: nowrap; }
 .c-badge--rec { border-color: rgba(143, 148, 255, .4); background: var(--mark-soft); color: var(--mark); }
 
 /* Favicons on a light square, like a result's site badge; anything without one shows its initial. */
@@ -347,7 +347,7 @@ body.companion { min-height: 100vh; }
 .c-limit-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 24px !important; }
 .c-row--tile { display: flex; flex-direction: column; align-items: stretch; gap: 10px; padding: 12px 14px 14px; border: 1px solid var(--border-soft); border-radius: 12px; background: var(--surface); }
 .c-row--tile .c-label { display: contents; }
-.c-row--tile .c-label label { order: 0; color: var(--text-3); font: 500 10.5px/1.3 var(--mono); text-transform: uppercase; letter-spacing: .07em; }
+.c-row--tile .c-label label { order: 0; color: var(--text-3); font: 500 12px/1.3 var(--font); }
 .c-row--tile .c-control { order: 1; }
 .c-row--tile .c-presets { order: 2; }
 .c-row--tile .c-label p { order: 3; margin: 0; color: var(--text-3); font-size: 12px; line-height: 1.5; }
@@ -401,9 +401,10 @@ body.companion { min-height: 100vh; }
 .c-browser-name { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .c-browser-name b { font-size: 15px; font-weight: 500; }
 .c-browser p { margin: 2px 0 0; color: var(--text-3); font-size: 13px; line-height: 1.5; }
-.c-browser p.c-browser-state { display: flex; gap: 8px; margin-top: 8px; color: var(--text-2); font-size: 13.5px; }
+/* Block, not flex: a bold phrase inside must wrap with the sentence, not become its own column. */
+.c-browser p.c-browser-state { position: relative; margin-top: 8px; padding-left: 14px; color: var(--text-2); font-size: 13.5px; }
 .c-browser p.c-browser-state b { color: var(--text); font-weight: 500; }
-.c-browser-state--ok::before, .c-browser-state--warn::before { content: ""; flex: none; width: 6px; height: 6px; margin-top: 7px; border-radius: 1.5px; background: var(--c-ok); }
+.c-browser-state--ok::before, .c-browser-state--warn::before { content: ""; position: absolute; top: 8px; left: 0; width: 6px; height: 6px; border-radius: 1.5px; background: var(--c-ok); }
 .c-browser-state--warn::before { background: var(--c-warn); }
 
 /* Guides: tabs like the result types, with the white underline. */
@@ -417,7 +418,8 @@ body.companion { min-height: 100vh; }
 .c-guide { padding: 20px 0 0; }
 .c-steps { display: grid; gap: 14px; margin: 0; padding: 0; list-style: none; counter-reset: c-step; color: var(--text-2); font-size: 14px; }
 .c-steps li { position: relative; padding-left: 38px; line-height: 1.6; counter-increment: c-step; }
-.c-steps li::before { content: counter(c-step, decimal-leading-zero); position: absolute; top: 1px; left: 0; color: var(--text-3); font: 400 12px/22px var(--mono); }
+.c-steps li { padding-left: 30px; }
+.c-steps li::before { content: counter(c-step); position: absolute; top: 1px; left: 0; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--surface-3); color: var(--text-2); font: 500 12px/1 var(--font); font-variant-numeric: tabular-nums; }
 .c-steps b { color: var(--text); font-weight: 500; }
 .c-steps a { color: var(--text); text-decoration: underline; text-decoration-color: var(--c-line-3); text-underline-offset: 2px; }
 
@@ -454,7 +456,7 @@ body.companion { min-height: 100vh; }
 .c-stat > span { color: var(--text-3); font-size: 13px; }
 .c-stat--model { gap: 6px; padding-bottom: 3px; }
 .c-stat--model .c-stat-v { color: var(--text); font-size: 15px; font-weight: 500; }
-.c-hero > .c-stat-actions { display: flex; gap: 8px; margin-top: 18px; }
+.c-hero > .c-stat-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
 
 .c-flows { border-top: 1px solid var(--c-line); }
 .c-flow { display: grid; grid-template-columns: 160px minmax(40px, 1fr) minmax(0, 1.5fr); align-items: center; gap: 18px; padding: 14px 0; border-bottom: 1px solid var(--c-line); }
@@ -508,7 +510,7 @@ body.companion { min-height: 100vh; }
 .w-skip:hover { color: var(--text); }
 /* Steps: the home composer's mono labels, with its dotted underline under the current one. */
 .w-steps { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px; margin: 0 auto; padding: 0; list-style: none; }
-.w-steps span { position: relative; display: block; padding: 8px 9px; color: var(--text-3); font: 500 11px/1 var(--mono); text-transform: uppercase; letter-spacing: .06em; transition: color .2s; }
+.w-steps span { position: relative; display: block; padding: 8px 9px; color: var(--text-3); font: 500 12.5px/1 var(--font); transition: color .2s; }
 .w-steps li.is-done span { color: var(--text-2); }
 .w-steps li.is-current span { color: var(--text); }
 .w-steps li.is-current span::after { content: ""; position: absolute; right: 9px; bottom: 1px; left: 9px; height: 2px; background: repeating-linear-gradient(90deg, var(--text) 0 2px, transparent 2px 4px); }
@@ -528,14 +530,13 @@ body.companion { min-height: 100vh; }
 .w-greeting { max-width: 640px; margin: 0 auto; font: 500 36px/1.18 var(--font-display); letter-spacing: -.035em; text-wrap: balance; }
 .w-greeting span { color: var(--text-3); }
 .w-lede { max-width: 540px; margin: 16px auto 0 !important; color: var(--text-2); font-size: 15px; line-height: 1.6; }
-.w-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 40px !important; text-align: left; }
-.w-fact { min-height: 0; }
-.w-fact p { margin: 6px 0 0; color: var(--text-2); font-size: 13px; line-height: 1.5; }
-.w-fact--ai .tile-icon { color: var(--mark); }
+.w-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 32px; margin-top: 48px !important; text-align: left; }
+.w-fact { margin: 0 !important; color: var(--text-2); font-size: 13.5px; line-height: 1.55; }
+.w-fact b { display: block; margin-bottom: 6px; color: var(--text); font-size: 14px; font-weight: 500; }
 .w-found { display: flex; align-items: center; gap: 10px; margin: 0 0 14px !important; color: var(--c-ok); font-size: 13.5px; }
 .w-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 34px 0 0 !important; padding: 0; list-style: none; text-align: left; }
 .w-summary li { display: grid; align-content: start; gap: 8px; padding: 12px 14px; border: 1px solid var(--border-soft); border-radius: 12px; background: var(--surface); font-size: 13.5px; line-height: 1.45; }
-.w-summary b { color: var(--text-3); font: 500 10.5px var(--mono); text-transform: uppercase; letter-spacing: .07em; }
+.w-summary b { color: var(--text-3); font: 500 12px var(--font); }
 .w-actions-final { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 24px !important; }
 .w-nav { position: sticky; bottom: 0; z-index: 5; display: flex; align-items: center; gap: 12px; margin-top: 40px; padding: 14px 0 22px; border-top: 1px solid var(--border-soft); background: var(--bg-top); backdrop-filter: blur(30px) saturate(180%); -webkit-backdrop-filter: blur(30px) saturate(180%); }
 .w-nav [data-next] { min-width: 104px; margin-left: auto; }
@@ -571,3 +572,50 @@ body.companion { min-height: 100vh; }
 @media (prefers-reduced-motion: reduce) {
   .companion *, .companion *::before, .companion *::after { transition: none !important; animation: none !important; }
 }
+
+/* "Add Archer by hand instead": the fallback stays one click away, out of the main path. */
+.c-manual { margin-top: 24px; border-top: 1px solid var(--c-line); }
+.c-manual > summary { display: flex; align-items: center; gap: 9px; padding: 14px 0 4px; list-style: none; color: var(--text-2); font: 500 13px/1.3 var(--font); cursor: pointer; }
+.c-manual > summary::-webkit-details-marker { display: none; }
+.c-manual > summary::after { content: ""; width: 6px; height: 6px; margin: 0 4px 3px 2px; border-right: 1.5px solid var(--text-3); border-bottom: 1.5px solid var(--text-3); transform: rotate(45deg); transition: transform .15s; }
+.c-manual[open] > summary::after { margin-bottom: -2px; transform: rotate(-135deg); }
+.c-manual > summary:hover, .c-manual[open] > summary { color: var(--text); }
+.c-manual > summary:focus-visible { outline: 2px solid var(--text-2); outline-offset: 2px; border-radius: 4px; }
+
+/* ---------------------------------------------------------- plan sign-in (ChatGPT, Claude)
+   The person's own plan is the main way in, drawn as one bordered panel; an API key is the quieter
+   line under it. The dot before the status line follows the panel's data-state. */
+.c-row--account { display: block; padding: 18px 0 14px; }
+.c-account {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 4px 14px;
+  padding: 16px 18px; border: 1px solid var(--c-line-2); border-radius: 12px; background: var(--c-field-bg);
+}
+.c-account-mark .c-logo { width: 36px; height: 36px; border-radius: 10px; }
+.c-account-text { display: grid; gap: 3px; min-width: 0; }
+.c-account-text b { font-size: 15px; font-weight: 600; }
+.c-account-line { position: relative; padding-left: 14px; color: var(--text-2); font-size: 13.5px; overflow-wrap: anywhere; }
+.c-account-line::before {
+  content: ""; position: absolute; top: 8px; left: 0; width: 6px; height: 6px; border-radius: 1.5px; background: var(--c-line-3);
+}
+.c-account[data-state="ready"] .c-account-line { color: var(--text); }
+.c-account[data-state="ready"] .c-account-line::before { background: var(--c-ok); }
+.c-account[data-state="warn"] .c-account-line::before { background: var(--c-warn); }
+.c-account[data-state="pending"] .c-account-line::before { background: var(--c-warn); animation: c-account-pulse 1.2s ease-in-out infinite; }
+@keyframes c-account-pulse { 50% { opacity: .3; } }
+.c-account-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.c-account-actions [hidden] { display: none; }
+.c-account-note { grid-column: 2 / -1; margin: 6px 0 0; color: var(--text-3, var(--text-2)); font-size: 13px; line-height: 1.5; }
+.c-account-note a { color: var(--text-2); text-decoration: underline; text-underline-offset: 2px; }
+.c-account-or { margin: 12px 0 0; color: var(--text-2); font-size: 13.5px; }
+.c-account-or > span { margin-right: 4px; }
+.c-link {
+  padding: 0; border: 0; background: none; color: var(--text); font: inherit; text-decoration: underline;
+  text-decoration-color: var(--c-line-3); text-underline-offset: 3px; cursor: pointer;
+}
+.c-link:hover { text-decoration-color: currentColor; }
+@media (max-width: 640px) {
+  .c-account { grid-template-columns: auto minmax(0, 1fr); padding: 14px; }
+  .c-account-actions { grid-column: 1 / -1; justify-content: flex-start; }
+  .c-account-note { grid-column: 1 / -1; }
+}
+@media (prefers-reduced-motion: reduce) { .c-account[data-state="pending"] .c-account-line::before { animation: none; } }

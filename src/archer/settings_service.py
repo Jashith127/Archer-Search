@@ -16,7 +16,7 @@ import httpx
 from pydantic import ValidationError
 
 from archer import envfile, sources
-from archer.ai_provider import PROVIDERS, list_models, resolve
+from archer.ai_provider import PROVIDERS, auth_mode, list_models, resolve
 from archer.config import DATA_DIR, ENV_FILE, Settings, settings
 
 
@@ -80,8 +80,13 @@ SEARCH_PROVIDERS = (
     Option("google", "Google", "Google's results through Serper (2,500 free searches), or an existing Google search key.", "API key"),
     Option("brave", "Brave Search", "Brave's independent index through its official API. Includes a monthly credit.", "API key"),
 )
-AI_PROVIDERS = tuple(Option(name, info.label, info.blurb, {"deepseek": "Recommended", "ollama": "Local · free"}.get(name, ""))
+AI_BLURBS = {"openai": "Use your ChatGPT plan (Go, Plus, Pro or Business), or an OpenAI API key.",
+             "anthropic": "Use your Claude plan through Claude Code, or an Anthropic API key."}
+AI_BADGES = {"deepseek": "Recommended", "openai": "Your plan", "anthropic": "Your plan", "gemini": "Free tier", "ollama": "Local · free"}
+AI_PROVIDERS = tuple(Option(name, info.label, AI_BLURBS.get(name, info.blurb), AI_BADGES.get(name, ""))
                      for name, info in PROVIDERS.items())
+# How OpenAI and Claude connect. Drawn by companion_fields.account(): the plan first, a key second.
+AUTH_FIELDS = {"openai_auth": "openai", "anthropic_auth": "anthropic"}
 AI_KEYED = ",".join(name for name, info in PROVIDERS.items() if info.key)
 
 SPECS = (
@@ -109,16 +114,20 @@ SPECS = (
     Spec("safesearch", "search", "SafeSearch", "select", help="Filtering requested from your search provider.",
          options=opts((("", "Provider default"), ("0", "Off"), ("1", "Moderate"), ("2", "Strict"))), optional=True),
     Spec("search_language", "search", "Results language", "select", help="Language hint sent with every search.", options=opts(LANGUAGES)),
-    Spec("suggest_provider", "search", "Suggestions from", "select", help="Where address-bar and search-box suggestions come from. Neither DuckDuckGo nor Google needs a key for them.",
-         options=opts((("auto", "Match the search provider"), ("duckduckgo", "DuckDuckGo"), ("google", "Google"), ("searxng", "SearXNG"), ("off", "Off")))),
+    Spec("suggest_provider", "search", "Suggestions from", "select", help="Where address-bar and search-box suggestions come from. Neither DuckDuckGo nor Google needs a key for them. "
+              "Automatic uses Google's for SearXNG, so typing doesn't spend the rate limits SearXNG's engines need for results.",
+         options=opts((("auto", "Automatic"), ("duckduckgo", "DuckDuckGo"), ("google", "Google"), ("searxng", "SearXNG"), ("off", "Off")))),
     Spec("suggest_timeout", "search", "Suggestion time limit", "number", help="Suggestions give up after this, so typing never lags.", unit="seconds", step="0.1", minimum="0.3", maximum="5", advanced=True),
     Spec("results_url", "search", "SearXNG page for bangs", help="Searches with !bangs open here when SearXNG is your provider. {q} becomes the query. Other providers use DuckDuckGo's bangs.", placeholder="http://localhost:8888/search?q={q}", advanced=True),
 
     # ---------------------------------------------------------------------- ai
     Spec("ai_provider", "ai", "AI provider", "cards", options=AI_PROVIDERS),
+    *(Spec(field, "ai", "How to connect", "account", options=(Option("account", "Your plan"), Option("key", "API key")),
+           when=f"ai_provider={provider}") for field, provider in AUTH_FIELDS.items()),
     *(Spec(info.key, "ai", f"{info.label} API key", "secret", help="Stored in .env on this computer. Testing it lists models and costs nothing.",
-           placeholder={"anthropic": "sk-ant-…", "openrouter": "sk-or-…"}.get(name, "sk-…"), test="ai", when=f"ai_provider={name}",
-           link=("Get a key", info.key_url)) for name, info in PROVIDERS.items() if info.key and name != "custom"),
+           placeholder={"anthropic": "sk-ant-…", "openrouter": "sk-or-…", "gemini": "AIza…"}.get(name, "sk-…"), test="ai",
+           when=f"ai_provider={name}" + (f";{name}_auth=key" if name in ("openai", "anthropic") else ""),
+           link=("Get a free key" if name == "gemini" else "Get a key", info.key_url)) for name, info in PROVIDERS.items() if info.key and name != "custom"),
     Spec("ai_base_url", "ai", "Server address", "url", help="The OpenAI-compatible base address, usually ending in /v1.", placeholder="http://127.0.0.1:1234/v1", when="ai_provider=custom"),
     Spec("ai_api_key", "ai", "API key", "secret", help="Leave empty if your server doesn't need one.", placeholder="optional", test="ai", when="ai_provider=custom"),
     Spec("ai_model", "ai", "Model", "model", help="Used for answers and research planning. Test the connection to list every model you can use."),
@@ -145,6 +154,12 @@ SPECS = (
          help="Saves your searches and the results you open in data/history.sqlite3 on this computer. Nothing is uploaded."),
     Spec("personalize", "history", "Personalize results", "switch",
          help="Ranks results by meaning and by the sites you open for searches like this, shows pages you found before, and puts your own past searches first in suggestions."),
+    Spec("history_import", "history", "Learn from browser history", "select",
+         help="Reads your browser's history on this computer every 6 hours: the searches you made on Google and elsewhere, "
+              "the pages you opened from them, and the sites you visit. Mail and sign-in pages are skipped. "
+              "Turning this off removes what was imported; your browser's own history is untouched.",
+         options=opts((("off", "Off"), ("auto", "Detect automatically"), ("helium", "Helium"), ("chrome", "Chrome"),
+                       ("edge", "Edge"), ("brave", "Brave")))),
     Spec("history_days", "history", "Keep history for", "select", help="Older searches and visits are deleted when Archer starts.",
          options=opts((("30", "30 days"), ("90", "3 months"), ("365", "1 year"), ("0", "Until I clear it")))),
     Spec("semantic_model", "history", "Matching", "select",
@@ -235,6 +250,8 @@ class SettingsService:
             item = {"name": spec.name, "locked": locked(spec.name), "explicit": bool(written & set(env_names(spec.name)))}
             if spec.kind == "secret":
                 item.update(mask(value or ""))
+            elif spec.name in AUTH_FIELDS:
+                item["value"] = auth_mode(current, AUTH_FIELDS[spec.name])  # "auto" shown as what it means
             elif spec.name == "contact" and value == Settings.model_fields["contact"].default:
                 item["value"] = ""  # the built-in placeholder isn't a real contact
             else:
@@ -300,6 +317,9 @@ class SettingsService:
             # A model or address chosen for the previous provider would be wrong for the new one.
             changes.setdefault("ai_model", None)
             changes.setdefault("ai_base_url", None)
+        for name, provider in AUTH_FIELDS.items():
+            if name in changes and changes[name] != auth_mode(self.stored(), provider):
+                changes.setdefault("ai_model", None)  # a key's model names differ from a plan's
         if not changes:
             return {"changed": [], "restart": self.restart_pending}
         text, loaded = self.candidate(changes)
@@ -353,6 +373,12 @@ def apply_runtime(app, changed: list[str]) -> None:
         threading.Thread(target=embeddings.warm, daemon=True).start()
     if "history_days" in changed and getattr(state, "history", None) is not None:
         state.history.prune(settings.history_days)
+    if {"history_import", "history"} & set(changed) and getattr(state, "history", None) is not None:
+        from archer import browser_history
+        if browser_history.enabled():
+            threading.Thread(target=browser_history.sync, args=(state.history,), daemon=True).start()
+        elif settings.history_import == "off":
+            threading.Thread(target=state.history.forget_imported, daemon=True).start()
     if "contact" in changed:
         agent = re.sub(r"\(.*?;", f"({settings.contact};", sources.USER_AGENT, count=1)
         sources.USER_AGENT = agent
@@ -371,7 +397,18 @@ async def check_connection(client: httpx.AsyncClient, target: str, value: str = 
     configuration). Search-API checks run one tiny query, which the button says beforehand."""
     try:
         if target == "ai":
-            r = resolve(settings, provider or None, value or None, base or None, model or None)
+            # A typed key is being tested, so test it as a key even when the plan is the default.
+            r = resolve(settings, provider or None, value or None, base or None, model or None, extra or ("key" if value else None))
+            if r.info.protocol == "chatgpt":
+                status, models = await list_models(client, r)
+                if status != 200:
+                    return {"ok": False, "message": "Sign in with ChatGPT first."}
+                return {"ok": True, "message": f"Signed in · {_plural(len(models), 'model')} on your plan", "models": models[:200]}
+            if r.info.protocol == "claude_cli":
+                status, models = await list_models(client, r)
+                if status != 200:
+                    return {"ok": False, "message": "Claude Code isn't signed in. Use Sign in above."}
+                return {"ok": True, "message": "Claude Code is signed in · answers use your plan", "models": models}
             if r.info.key and r.provider != "custom" and not r.key:
                 return {"ok": False, "message": "Add a key first."}
             if not r.base:

@@ -5,9 +5,9 @@ and places are links, and categories are chips. Anything else stays as text."""
 
 import re
 import zlib
-from datetime import date
+from datetime import date, datetime
 
-WHEN = {"Age", "Died", "Released", "Aired", "Published", "Formed", "Founded", "First released", "First held",
+WHEN = {"Age", "Died", "Released", "Releasing", "Aired", "Published", "Formed", "Founded", "First released", "First held",
         "Last held", "Since", "Built", "Date", "Production"}
 MEASURE = {"Height", "Runtime", "Pages", "Seasons", "Episodes", "Population", "Area", "Elevation", "Employees",
            "Revenue", "Net worth", "Molar mass", "Atomic mass", "Melting point", "Boiling point", "Density",
@@ -31,6 +31,35 @@ def _ago(year: int, today: date) -> str:
     return "This year" if n == 0 else f"{n} year{'s' if n != 1 else ''} ago" if n > 0 else f"In {-n} year{'s' if n != -1 else ''}"
 
 
+def _countdown(days: int) -> str:
+    if days <= 0:
+        return "Out now"
+    if days == 1:
+        return "Tomorrow"
+    if days < 14:
+        return f"In {days} days"
+    if days < 60:
+        return f"In {round(days / 7)} weeks"
+    months = round(days / 30.4)
+    return f"In {months} month{'s' if months != 1 else ''}"
+
+
+def upcoming(value: str, today: date) -> dict | None:
+    """A future date drawn as the date itself plus a countdown: "18 Dec" / "In 12 days" / "Friday, 2026"."""
+    for fmt in ("%d %B %Y", "%B %Y"):
+        try:
+            day = datetime.strptime(value, fmt).date()
+        except ValueError:
+            continue
+        if fmt == "%d %B %Y":
+            return {"year": f"{day.day} {day:%b}", "ago": _countdown((day - today).days),
+                    "detail": f"{day:%A}, {day.year}"}
+        months = (day.year - today.year) * 12 + day.month - today.month
+        return {"year": f"{day:%b} {day.year}", "ago": "This month" if months <= 0 else _countdown(months * 30),
+                "detail": ""}
+    return None
+
+
 def person(name: str) -> dict:
     """A name as a monogram: two initials on a hue picked from the name, like the site badges."""
     words = [w for w in re.split(r"[\s.\-]+", name) if w[:1].isalpha()]
@@ -46,6 +75,8 @@ def shape(tile: dict, today: date | None = None) -> dict:
     if label in WHEN:
         if label == "Age" and (m := re.match(r"^(\d+)\s*(.*)$", value)):
             return dict(out, shape="measure", num=m[1], unit=m[2] or "years", sub=sub and f"Born {sub}")
+        if label == "Releasing" and (soon := upcoming(value, today)):
+            return dict(out, shape="when", **soon)
         if m := _SPAN.match(value):
             start = int(m[1])
             end = today.year if m[2] == "present" else int(m[2])

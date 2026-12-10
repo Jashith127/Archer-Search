@@ -1,7 +1,36 @@
 {# Where to watch, for the user's country. Live (TMDB/JustWatch) when TMDB_API_KEY is set;
-   otherwise Wikidata's streaming IDs, which name a service but can't confirm your country. #}
+   otherwise Wikidata's streaming IDs, which name a service but can't confirm your country.
+   A film that isn't out yet, or is in its first weeks in cinemas, gets when and where it opens instead:
+   booking sites and showtimes, or the streaming service a streaming original opens on. #}
 {% set w = e.watch %}
+{% set r = w.release %}
 {% set live = tmdb_enabled() and w.tmdb %}
+{% if r %}
+<section class="watch watch-release" aria-label="{{ 'Release' if r.upcoming else 'In cinemas' }}">
+  <div class="watch-head">
+    <p class="about-label"><svg><use href="#{{ 'u-tv' if r.service else 'u-film' }}"/></svg>{% if r.service %}Coming to {{ r.service.name }}{% elif r.upcoming %}Coming to cinemas{% else %}In cinemas now{% endif %}</p>
+    <span class="watch-country">{% if w.flag %}<img src="{{ w.flag }}" alt="" referrerpolicy="no-referrer">{% endif %}{{ w.country_name }}</span>
+  </div>
+  {# The date and countdown are the panel's "Releasing" tile; once it's out, how long it has been showing. #}
+  {% if not r.upcoming %}<p class="release-when"><strong>Out since {{ r.text }}</strong><span>{{ 'Opened today' if r.days == 0 else 'Opened ' ~ (-r.days) ~ ' day' ~ ('' if r.days == -1 else 's') ~ ' ago' }}</span></p>{% endif %}
+  {% if r.service %}
+  <div class="watch-services">
+    <a class="watch-service" href="{{ r.service.url }}"><span class="watch-service-icon{% if r.service.color %} is-brand{% endif %}"{% if r.service.color %} style="--brand: {{ r.service.color }}"{% endif %}>{% if r.service.mark %}<svg><use href="#b-{{ r.service.mark }}"/></svg>{% else %}<b>{{ r.service.name[:1] }}</b>{% endif %}</span><span><strong>{{ r.service.name }}</strong><small>{{ 'Open the title page' if r.upcoming else 'Streaming now' }}</small></span><svg class="tab-ext"><use href="#i-ext"/></svg></a>
+  </div>
+  {% else %}
+  {% if r.tickets.sites %}
+  <p class="watch-note">Tickets and showtimes in {{ w.country_name }}</p>
+  <div class="ticket-sites">
+    {% for s in r.tickets.sites %}<a class="ticket-site" href="{{ s.url }}">{{ s.name }}<svg class="tab-ext"><use href="#i-ext"/></svg></a>{% endfor %}
+  </div>
+  {% endif %}
+  {% endif %}
+  <div class="release-links">
+    {% if not r.service %}<a class="watch-more" href="{{ r.tickets.showtimes }}">Showtimes near you <svg class="tab-ext"><use href="#i-ext"/></svg></a>{% endif %}
+    <a class="watch-more" href="{{ r.tickets.trailer }}">Watch the trailer <svg class="tab-ext"><use href="#i-ext"/></svg></a>
+  </div>
+</section>
+{% else %}
 <section class="watch"{% if live %} data-watch-media="{{ w.media }}" data-watch-tmdb="{{ w.tmdb }}"{% endif %} aria-label="Where to watch">
   <div class="watch-head">
     <p class="about-label"><svg><use href="#u-tv"/></svg>Where to watch</p>
@@ -31,3 +60,4 @@
     {% else %}Add a free TMDB API key (<code>TMDB_API_KEY</code> in <code>.env</code>) for live, country-specific availability{% endif %}
   </p>
 </section>
+{% endif %}

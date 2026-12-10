@@ -9,6 +9,7 @@ from urllib.parse import parse_qs, quote_plus, urlsplit
 
 import httpx
 
+from archer import warm
 from archer.config import settings
 from archer.imagerank import rank_images
 from archer.query import PLACE_TYPES, Query, classify
@@ -199,13 +200,34 @@ def _prefetch_meaning(ext: httpx.AsyncClient, query: Query, results: list[Result
     """Start the lookup _settle_meaning will most likely make (the web's first Wikipedia article on
     this name) while the panel's own lookup is still running; wiki.lookup shares it when asked."""
     core = query.entity_candidate
-    if not core or _brand_site_first(core, results):
+    if not core:
+        return
+    # The checks _settle_meaning makes first start now too, so they run beside the panel's lookup.
+    _keep(_racing_title(ext, query))
+    if _brand_site_first(core, results):
+        _keep(_site_title(ext, results[0].url, core))
         return  # a brand's own site decides first; its company may make this lookup unnecessary
     ranked = _ranked_titles(core, results)
     if ranked:
-        task = asyncio.ensure_future(_safe(wiki.lookup(ext, ranked[0]), "wikipedia"))
-        _prefetches.add(task)
-        task.add_done_callback(_prefetches.discard)
+        _keep(_safe(wiki.lookup(ext, ranked[0]), "wikipedia"))
+
+
+async def _none() -> None:
+    return None
+
+
+def _keep(coro) -> None:
+    task = asyncio.ensure_future(coro)
+    _prefetches.add(task)
+    task.add_done_callback(_prefetches.discard)
+
+
+def _racing_title(ext: httpx.AsyncClient, query: Query):
+    return warm.shared(("f1 title", query.text.casefold()), lambda: _safe(f1.title_for_query(ext, query.text), "jolpica"))
+
+
+def _site_title(ext: httpx.AsyncClient, url: str, core: str):
+    return warm.shared(("site title", url, core.casefold()), lambda: _safe(wiki.title_for_site(ext, url, core), "wikidata site"))
 
 
 async def _settle_meaning(ext: httpx.AsyncClient, query: Query, hero: Hero | None, results: list[Result],
@@ -227,14 +249,13 @@ async def _settle_meaning(ext: httpx.AsyncClient, query: Query, hero: Hero | Non
     if not about:
         # A current F1 team or driver named in the search's own words ("mercedes petronas amg f1 team")
         # comes first; Wikipedia's title rarely contains every one of those words.
-        racing = await _safe(f1.title_for_query(ext, query.text), "jolpica")
+        brand = _brand_site_first(core, results)
+        racing, site = await asyncio.gather(_racing_title(ext, query),
+                                            _site_title(ext, results[0].url, core) if brand else _none())
         if racing and racing is not _FAILED:
             picks.append(racing)
-        if _brand_site_first(core, results):
-            top = results[0]
-            site = await _safe(wiki.title_for_site(ext, top.url, core), "wikidata site")
-            if site and site is not _FAILED:
-                picks.append(site)
+        if site and site is not _FAILED:
+            picks.append(site)
         picks += ranked[:1]
     chosen, replaced = current, None
     for title in picks:
@@ -365,9 +386,17 @@ HERO_GRACE = 0.3
 
 
 async def build(searx: SearXNG, ext: httpx.AsyncClient, q: str, tab: str, page: int, about: str = "",
-                defer: bool = False) -> View:
+                defer: bool = False, on_hero=None) -> View:
     """The page's view. With `defer`, results don't wait for a Wikipedia panel that is still loading:
-    the view comes back without it and `view.pending` finishes it (panel, its chips and lazy rows)."""
+    the view comes back without it and `view.pending` finishes it (panel, its chips and lazy rows).
+    `on_hero(view)` is called with `view.lazy` as soon as the panel's own lookup answers, before the
+    meaning checks that may still change it, so what its lazy rows fetch can start (app._warm_lazy)."""
+
+    def hero_known() -> None:
+        if on_hero and view.hero:
+            view.lazy = _lazy(view, query)
+            on_hero(view)
+
     query = classify(q, settings.home_currency)
     view = View(q=query.text, tab=tab, page=page, query=query)
     first_page_all = tab == "all" and page == 1
@@ -404,11 +433,13 @@ async def build(searx: SearXNG, ext: httpx.AsyncClient, q: str, tab: str, page: 
 
                 async def finish() -> None:
                     _take_hero(view, query, await hero_future)
+                    hero_known()
                     await _hero_phase(view, ext, query, response, about)
                     view.lazy = _lazy(view, query)
                 view.pending = finish
                 return view
         _take_hero(view, query, await hero_future)
+        hero_known()
     else:
         response = await search_task
         view.response = response
@@ -452,8 +483,28 @@ async def _hero_phase(view: View, ext: httpx.AsyncClient, query: Query, response
         view.hero = _quick_answer(response)
 
 
+def _page_key(url: str) -> str:
+    """The page a result URL points at, ignoring scheme, www, a trailing slash and the fragment."""
+    parts = urlsplit(url)
+    host = (parts.hostname or "").removeprefix("www.")
+    return f"{host}{parts.path.rstrip('/')}?{parts.query}".casefold()
+
+
+def dedupe(results: list[Result]) -> list[Result]:
+    """Drop repeats: the same page under another URL form, or the same title on the same site
+    (docs that serve one page at /beta/... and /..., mirrors of one article). The first, best-ranked copy stays."""
+    seen, out = set(), []
+    for r in results:
+        keys = {_page_key(r.url), (r.host.casefold(), " ".join(r.title.split()).casefold())}
+        if keys & seen:
+            continue
+        seen |= keys
+        out.append(r)
+    return out
+
+
 def _results(view: View, query: Query, response: SearchResponse) -> None:
-    results = response.results
+    results = dedupe(response.results) if view.tab in ("all", "news") else response.results
     if view.tab == "all":
         view.discussions = [r for r in results if DISCUSSION_HOSTS.search(r.host)][:4]
         if len(view.discussions) >= 2:

@@ -1,0 +1,167 @@
+"""Evidence that an answer can stand on: a recorded case where Archer's answer came out as a lone
+"Archer's take" contradicting its own best source.
+
+The case: "best green screen remover ai model that can run on 6gb vram". The results were mostly
+YouTube videos. Reading a watch page returned only YouTube's footer ("About Press Copyright ...") yet
+counted as a read, verified page; the video whose title answered the question ("CorridorKey in Under
+6GB") stayed a search excerpt; and validation then dropped every sentence citing it (a summary on a
+snippet alone, and "6 GB", a number only its title carried). Only the unchecked inference survived.
+"""
+import asyncio
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from archer import fetcher
+from archer.ai_service import AIService, covered, gap_queries, validate_block
+from archer.ai_tools import Toolbox
+from archer.evidence import Evidence, add
+
+QUESTION = "best green screen remover ai model that can run on 6gb vram"
+
+DESCRIPTION = ("A few days ago the HUGE YouTube channel Corridor Crew launched a video about how they created "
+               "an AI to create the perfect chroma key. In this video I show how to run CorridorKey on a GPU "
+               "with under 6GB of VRAM using the low memory settings.\nLinks below.")
+
+
+def watch_page(description=DESCRIPTION):
+    player = {"videoDetails": {"title": "x", "author": "Some Channel", "shortDescription": description}}
+    return ('<html><head><meta name="title" content="Corridor Crew&#39;s PERFECT Chroma Key AI Model '
+            '(CorridorKey) in Under 6GB"></head><body><div>About Press Copyright Contact us Creator '
+            'Advertise Developers Terms Privacy Policy &amp; Safety</div><script>var ytInitialPlayerResponse = '
+            + json.dumps(player) + ';"ownerChannelName":"Some Channel"</script></body></html>')
+
+
+# ------------------------------------------------------------------ reading
+
+def test_a_watch_page_is_read_as_its_description():
+    text = fetcher.video_text(watch_page())
+    assert text.startswith("Video: Corridor Crew's PERFECT Chroma Key AI Model (CorridorKey) in Under 6GB")
+    assert "Channel: Some Channel" in text
+    assert "under 6GB of VRAM" in text
+    assert "About Press" not in text
+
+
+def test_a_video_without_a_description_is_not_a_read_page():
+    with pytest.raises(ValueError):
+        fetcher.video_text(watch_page(description="Subscribe!"))
+
+
+@pytest.mark.parametrize("url,expected", [
+    ("https://www.youtube.com/watch?v=abc", True),
+    ("https://m.youtube.com/watch?v=abc", True),
+    ("https://youtu.be/abc", True),
+    ("https://www.youtube.com/shorts/abc", True),
+    ("https://www.youtube.com/@corridorcrew", False),
+    ("https://example.com/watch?v=abc", False),
+])
+def test_is_video(url, expected):
+    assert fetcher.is_video(url) is expected
+
+
+def test_menus_and_footers_are_not_prose():
+    footer = "\n".join(["About", "Press", "Copyright", "Contact us", "Creators", "Advertise", "Developers"] * 20)
+    assert fetcher.prose_words(footer) < 40
+    article = "CorridorKey separates the subject from a green screen using a trained network model.\n" * 6
+    assert fetcher.prose_words(article) >= 40
+
+
+def reader(pages):
+    class Reader:
+        async def read(self, url):
+            if url not in pages:
+                raise ValueError("Not enough readable text.")
+            return pages[url]
+    return Reader()
+
+
+def toolbox(evidence, pages):
+    box = Toolbox(None, None, reader(pages), None, evidence, lambda *a: None)
+    box.question, box.depth, box.text_budget = QUESTION, "research", 2800
+    return box
+
+
+def test_a_failed_read_gives_its_slot_to_the_next_source():
+    evidence = []
+    footer = add(evidence, "How to remove green screen - YouTube", "https://www.youtube.com/watch?v=a", "excerpt")
+    first = add(evidence, "RVM review", "https://example.com/rvm", "excerpt")
+    second = add(evidence, "CorridorKey low VRAM", "https://example.org/ck", "excerpt")
+    box = toolbox(evidence, {"https://example.com/rvm": "RVM text " * 50, "https://example.org/ck": "CK text " * 50})
+    asyncio.run(box.read([footer.id, first.id, second.id], maximum=2, backfill=True))
+    assert footer.verified is False and "could not be read" in footer.limitation
+    assert first.verified and second.verified
+
+
+def test_without_backfill_a_failed_read_still_uses_its_slot():
+    evidence = []
+    footer = add(evidence, "Video", "https://www.youtube.com/watch?v=a", "excerpt")
+    first = add(evidence, "RVM review", "https://example.com/rvm", "excerpt")
+    second = add(evidence, "CorridorKey", "https://example.org/ck", "excerpt")
+    box = toolbox(evidence, {"https://example.com/rvm": "x " * 50, "https://example.org/ck": "y " * 50})
+    asyncio.run(box.read([footer.id, first.id, second.id], maximum=2))
+    assert first.verified and not second.verified
+
+
+def test_a_read_video_is_labelled_as_its_description():
+    evidence = []
+    video = add(evidence, "CorridorKey in Under 6GB", "https://www.youtube.com/watch?v=b", "excerpt")
+    box = toolbox(evidence, {"https://www.youtube.com/watch?v=b": fetcher.video_text(watch_page())})
+    asyncio.run(box.read([video.id]))
+    assert video.verified and video.kind == "page"
+    assert "video description" in video.limitation
+
+
+# ------------------------------------------------------------------ validation
+
+def test_the_answer_from_the_videos_title_survives():
+    evidence = [Evidence("S2", "Corridor Crew's PERFECT Chroma Key AI Model (CorridorKey) in Under 6GB",
+                         "https://www.youtube.com/watch?v=b",
+                         "A few days ago the HUGE YouTube channel Corridor Crew launched a video about how they "
+                         "created an AI to create the perfect chroma key.")]
+    block = validate_block({"kind": "summary", "text": "CorridorKey can run in under 6 GB of VRAM.",
+                            "citations": ["S2"]}, evidence, first=True)
+    assert block["kind"] == "summary" and block["basis"] == "excerpts"
+
+
+def test_the_take_label_is_not_doubled_as_a_heading():
+    evidence = [Evidence("S1", "t", "https://example.com/", "text", kind="page", verified=True)]
+    block = validate_block({"kind": "inference", "heading": "Archer's take", "text": "Try RVM first."}, evidence)
+    assert block["heading"] == ""
+
+
+# ------------------------------------------------------------------ Balanced's gap search
+
+def test_covered_needs_a_read_page_carrying_the_question():
+    question = "can corridorkey run on 6gb vram"
+    assert not covered([Evidence("S1", "CorridorKey 6gb vram", "https://a/", "corridorkey vram")], question)
+    unrelated = Evidence("S1", "Chroma keying basics", "https://a/", "A green screen guide.", kind="page", verified=True)
+    assert not covered([unrelated], question)
+    page = Evidence("S2", "CorridorKey on 6GB", "https://b/", "CorridorKey can run with 6gb of vram.",
+                    kind="page", verified=True)
+    assert covered([unrelated, page], question)
+    assert covered([Evidence("S3", "Forecast", "", "{}", kind="tool")], question)
+
+
+def test_gap_queries():
+    assert gap_queries("is corridorkey good", "is corridorkey good", 2026) == [("is corridorkey good", 2)]
+    assert gap_queries("is it good on 6gb", "corridorkey", 2026) == [("is it good on 6gb", 1)]
+    assert gap_queries("latest corridorkey release", "latest corridorkey release", 2026) == [
+        ("latest corridorkey release 2026", 1)]
+    assert gap_queries("   ", "x", 2026) == []
+
+
+def test_gap_search_adds_results_in_query_order_and_counts_searches():
+    class Searx:
+        async def search(self, q, category="general", page=1):
+            await asyncio.sleep(0.01 if page == 1 else 0)  # the later query answers first
+            return SimpleNamespace(results=[SimpleNamespace(title=f"{q} p{page}", url=f"https://e.com/{len(q)}/{page}",
+                content="c", engines=["a"], date="", thumbnail="")])
+    service = SimpleNamespace(searx=Searx())
+    run = SimpleNamespace(question="latest corridorkey release", snapshot=SimpleNamespace(query="corridorkey"),
+                          evidence=[])
+    box = SimpleNamespace(searches=0)
+    found = asyncio.run(AIService.gap_search(service, run, box))
+    assert [e.title for e in found] == ["latest corridorkey release p1", f"latest corridorkey release {__import__('datetime').datetime.now().year} p1"]
+    assert box.searches == 2
+    assert asyncio.run(AIService.gap_search(service, run, box)) == []  # its two searches are spent

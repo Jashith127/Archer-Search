@@ -776,6 +776,25 @@ def comparison_sides(question: str) -> list[str]:
     return named if len(named) >= 2 else []
 
 
+_BUY = (r"^(?:is|are)\s+(?:the\s+|a\s+|an\s+)?(?P<a>.+?)\s+(?:still\s+)?worth\s+(?:it|buying|getting|the money|the price)\b",
+        r"^should\s+i\s+(?:buy|get|upgrade to)\s+(?:the\s+|a\s+|an\s+)?(?P<a>.+?)(?:\s+(?:in|this|now|or not)\b.*)?$",
+        r"^(?:how much (?:is|does|are)|price of|cost of)\s+(?:the\s+|a\s+|an\s+)?(?P<a>.+?)(?:\s+cost)?(?:\s+in\s+\w+)?$",
+        r"^(?P<a>.+?)\s+(?:worth it|worth buying|price|prices|review|reviews|buy or not)(?:\s+in\s+\w+)?$")
+
+
+def buy_subject(question: str) -> str:
+    """The product a buying question is about: "is the pixel 10 worth buying?" -> "pixel 10". Empty when the
+    question names no model (a model number, or two words), so "is it worth it" names nothing."""
+    q = re.sub(r"[?!.]+$", "", " ".join(question.lower().split()))
+    for pattern in _BUY:
+        if m := re.match(pattern, q):
+            name = m["a"].strip()
+            if 1 <= len(name.split()) <= 6 and (re.search(r"\d", name) or len(name.split()) >= 2) \
+                    and not re.search(r"\b(?:it|this|that|they|them)\b", name):
+                return name
+    return ""
+
+
 async def gather(search, name: str, q: str, market: str = "") -> list:
     """This search's results plus one search for prices and one for reviews (all cached for 10 minutes);
     for an older model, one more on the country's second-hand market ("nintendo 3ds olx")."""

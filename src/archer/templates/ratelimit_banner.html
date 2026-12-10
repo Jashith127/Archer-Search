@@ -12,6 +12,7 @@
     {% for _ in range(4) %}<span class="rl-run">{{ message }}</span>{% endfor %}
   </div>
   <p class="sr-only">{{ message }}.</p>
+  <button type="button" class="rl-retry" data-rl-retry title="Ask the rate-limited engines again now">Try again now</button>
   <button type="button" class="rl-close" data-rl-close aria-label="Dismiss rate limit notice" title="Dismiss"><svg aria-hidden="true"><use href="#i-x"/></svg></button>
 </div>
 {% endif %}

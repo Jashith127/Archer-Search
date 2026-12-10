@@ -145,7 +145,7 @@
       {{ switch("ai-small", "Start Balanced answers small", "Shows a few lines and images with a “Show full answer” button. Saved in this window.", 'data-local="archer-ai-small" data-local-default="1"') }}
     </div>
 
-    {{ group_head("Provider", "Keys are saved in .env on this computer.") }}
+    {{ group_head("Provider", "Use a ChatGPT or Claude plan you already have, or an API key. Keys and sign-ins stay on this computer.") }}
     {{ named("ai_provider", intro, items, "-ai") }}
     <div class="c-list c-list--attached">
       {% for spec in intro.ai[2] if spec.kind != "cards" and not spec.advanced %}{{ field(spec, items, "-ai") }}{% endfor %}
@@ -220,7 +220,7 @@
     {{ hero("browser", "Browser", "#c-browser", ("Default in " ~ ready_in|map(attribute="name")|join(", ")) if ready_in else "Search from your address bar", "Browsers don't let apps change their search engine, so this takes a few clicks. Archer opens the right settings page for you.") }}
     {{ group_head("Installed browsers") }}
     {{ browser_list(state.app.browsers) }}
-    {{ group_head("Add Archer", "Only Helium's dialog has a suggestions field, so the steps differ.") }}
+    {{ group_head("How it works") }}
     {{ browser_guides(state.app.browsers, search_url, suggest_url, fallback_search_url) }}
   </section>
 
@@ -241,9 +241,10 @@
     <div class="c-stats">
       <div class="c-stat"><strong>{{ "{:,}".format(state.history.searches) }}</strong><span>searches</span></div>
       <div class="c-stat"><strong>{{ "{:,}".format(state.history.clicks) }}</strong><span>opened results</span></div>
+      {% if state.history.imported %}<div class="c-stat"><strong data-imported-count>{{ "{:,}".format(state.history.imported) }}</strong><span>searches learned from your browser</span></div>{% endif %}
       <div class="c-stat c-stat--model"><span class="c-stat-k">Matching with</span><span class="c-stat-v">{{ state.history.model.label }}{% if state.history.model.state == "loading" %} · loading{% elif state.history.model.state == "failed" %} · unavailable, using word matching{% endif %}</span></div>
     </div>
-    <div class="c-stat-actions"><a class="c-button" href="/history" target="_blank" rel="noopener">Open history ↗</a><button type="button" class="c-button c-button--danger" data-history-clear-all>Clear</button></div>
+    <div class="c-stat-actions"><a class="c-button" href="/history" target="_blank" rel="noopener">Open history ↗</a>{% if items.history_import and items.history_import.value != "off" %}<button type="button" class="c-button" data-history-import>Sync browser history now</button>{% endif %}<button type="button" class="c-button c-button--danger" data-history-clear-all>Clear</button></div>
     {% endcall %}
 
     {{ group_head(intro.history[0], intro.history[1]) }}

@@ -164,14 +164,37 @@ def search_setup(browser: str, prefixes: tuple[str, ...]) -> dict | None:
     return {"state": state, "detected": bool(detected), "active": active}
 
 
-def open_search_settings(browser: str) -> bool:
-    """Open a browser at its search-engine settings. Only fixed pages of detected browsers run."""
+def needs_discovery(browser: str) -> bool:
+    """Whether the browser has yet to pick Archer up from its page. Chromium adds a site's
+    /opensearch.xml engine (suggestions included) as an inactive shortcut once a page that links it
+    has loaded, so Archer's home page opens first and Activate is all that's left. Firefox is always
+    sent to the page: it adds an engine from the address bar's menu there."""
+    if browser == "firefox":
+        return True
+    setup = search_setup(browser, search_prefixes())
+    return setup is None or setup["state"] == "missing"
+
+
+def open_search_settings(browser: str, discover: bool = False) -> bool:
+    """Open a browser at its search-engine settings, after Archer's home page when `discover`.
+    Only fixed pages of detected browsers run, never a client URL."""
     path = browser_path(browser)
     if not path:
         return False
-    subprocess.Popen([str(path), BROWSERS[browser][2]], close_fds=True,
-                     creationflags=getattr(subprocess, "DETACHED_PROCESS", 0))
+    pages = [f"{settings.base_url}/"] if discover else []
+    if not (discover and browser == "firefox"):
+        pages.append(BROWSERS[browser][2])
+    subprocess.Popen([str(path), *pages], close_fds=True, creationflags=getattr(subprocess, "DETACHED_PROCESS", 0))
     return True
+
+
+def browser_states() -> dict[str, str]:
+    """{browser id: setup state} for the browsers whose profile Archer can read, for live updates."""
+    states = {}
+    for key in BROWSERS:
+        if key in PROFILES and browser_path(key) and (setup := search_setup(key, search_prefixes())):
+            states[key] = setup["state"] + ("+active" if setup["active"] else "")
+    return states
 
 
 # -------------------------------------------------------------------- docker

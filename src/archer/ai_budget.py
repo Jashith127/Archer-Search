@@ -53,12 +53,12 @@ class Budget:
         if s.ai_input_price is not None and s.ai_output_price is not None:
             return s.ai_input_price, s.ai_output_price, s.ai_input_price
         r = resolve(s)
-        if r.provider == "ollama":
-            return 0.0, 0.0, 0.0  # runs on this computer
+        if r.provider == "ollama" or r.info.protocol in ("chatgpt", "claude_cli"):
+            return 0.0, 0.0, 0.0  # runs on this computer, or on the person's own ChatGPT/Claude plan
         if r.provider == "deepseek" and r.base == "https://api.deepseek.com" and r.model == "deepseek-flash":
             # Official peak ceilings, reviewed 2026-10-14. Off-peak bills can be lower.
             return .30, 1.20, .006
-        if r.provider in ("openai", "anthropic", "openrouter", "deepseek"):
+        if r.provider in ("openai", "anthropic", "gemini", "openrouter", "deepseek"):
             # OpenRouter's public list carries the labs' own list prices; unknown models keep token caps only.
             price = modelprices.cached_price(r.model)
             if price:

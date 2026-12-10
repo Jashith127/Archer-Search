@@ -190,3 +190,26 @@ def test_versioned_assets_are_cached_for_good(client):
     css = re.search(r'href="(/static/archer\.css\?v=[0-9a-f]+)"', page).group(1)
     assert client.get(css).headers["cache-control"] == "public, max-age=31536000, immutable"
     assert client.get("/static/favicon.svg").headers["cache-control"] == "public, max-age=86400"
+
+
+def test_duplicate_results_collapse():
+    from archer.searxng import _to_result
+    from archer.views import dedupe
+    raw = [
+        {"url": "https://doc.rust-lang.org/rust-by-example/scope/borrow.html", "title": "Borrowing - Rust By Example"},
+        {"url": "https://doc.rust-lang.org/beta/rust-by-example/scope/borrow.html", "title": "Borrowing - Rust By Example"},
+        {"url": "http://www.example.com/page/", "title": "One"},
+        {"url": "https://example.com/page#top", "title": "Another title"},
+        {"url": "https://other.org/borrow", "title": "Borrowing - Rust By Example"},
+    ]
+    kept = [r.url for r in dedupe([_to_result(r) for r in raw])]
+    assert kept == ["https://doc.rust-lang.org/rust-by-example/scope/borrow.html", "http://www.example.com/page/",
+                    "https://other.org/borrow"]
+
+
+def test_panel_title_drops_disambiguator():
+    from archer.app import _display_title
+    assert _display_title("Interstellar (film)") == "Interstellar"
+    assert _display_title("Dune: Part Three") == "Dune: Part Three"
+    assert _display_title("Mercury (planet)") == "Mercury"
+    assert _display_title("(What's the Story) Morning Glory?") == "(What's the Story) Morning Glory?"

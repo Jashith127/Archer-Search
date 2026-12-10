@@ -116,6 +116,18 @@ def note_limit(engine: str, reason: str, provider: str = "") -> None:
     _limits[key] = entry
 
 
+def recovered(provider: str) -> None:
+    """A provider answered with results again: its rate limit is over, so the banner and the
+    cooldown let it go now instead of an hour after it was last seen."""
+    for key in [k for k, e in _limits.items() if e["provider"] == provider]:
+        _limits.pop(key)
+
+
+def reset_limits() -> None:
+    """Forget every rate limit Archer noted ("Try again now"): each provider is asked again next search."""
+    _limits.clear()
+
+
 def cooling(provider: str) -> bool:
     now = time.time()
     return any(e["provider"] == provider and e["until"] > now for e in _limits.values())
@@ -156,6 +168,30 @@ def _local_down() -> bool:
         return False
     from archer.searxng_local import port_free
     return port_free(port)
+
+
+START_WAIT = 20  # seconds a search waits for the SearXNG Archer is starting
+
+
+def local_starting() -> bool:
+    """Archer's own SearXNG is starting up (see searxng_local.starting)."""
+    if settings.searxng_runtime != "native":
+        return False
+    import sys
+    module = sys.modules.get("archer.searxng_local")  # only ever started through that module
+    return bool(module and module.starting())
+
+
+async def _wait_for_start() -> bool:
+    """Wait (without blocking the server) while SearXNG starts. True if it still isn't ready.
+    Sending the search straight away would hang on Granian's open port anyway; waiting here lets the
+    page say why, and other providers (often rate-limited from a fresh start) aren't asked meanwhile."""
+    deadline = time.monotonic() + START_WAIT
+    while local_starting():
+        if time.monotonic() > deadline:
+            return True
+        await asyncio.sleep(0.1)
+    return False
 
 
 def _http_url(value: str | None) -> str:
@@ -239,6 +275,8 @@ class Search:
             for engine, why in engines:
                 note_limit(engine, why)
             empty = not (got.results or got.answers or got.redirect)
+            if got.results:
+                recovered(base)
             if (got.error and RATE_LIMITED.search(got.error)) or (base == "searxng" and empty and engines):
                 reason = got.error or "every engine is rate-limited"
                 note_limit(label, reason, base)  # skip the whole provider for the cooldown
@@ -264,6 +302,8 @@ class Search:
         return out
 
     async def _searxng(self, q: str, category: str, page: int) -> SearchResponse:
+        if self._probe_local and await _wait_for_start():
+            return SearchResponse(error="SearXNG is still starting")
         if self._probe_local and _local_down():
             return SearchResponse(error="SearXNG isn't running")
         params = {"q": q, "format": "json", "categories": category, "pageno": page, "timeout_limit": TIME_LIMIT,
@@ -316,7 +356,7 @@ class Search:
     async def _autocomplete(self, q: str, timeout: float, source: str = "searxng", key: str = "") -> list:
         from archer import websearch
         try:
-            if source == "searxng" and self._probe_local and _local_down():
+            if source == "searxng" and self._probe_local and (local_starting() or _local_down()):
                 data = await websearch.suggest(self._client, "duckduckgo", q, timeout)
             elif source == "searxng":
                 try:

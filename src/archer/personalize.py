@@ -39,7 +39,7 @@ import numpy as np
 from archer.config import settings
 from archer.embed import LEXICAL, Embeddings, embeddings as default_embeddings, words
 from archer.history import History, host_of, norm
-from archer.quality import signals
+from archer.quality import signals, site_label
 
 # Similarity above which two searches count as "about the same thing". Every model spreads its
 # scores differently (one puts unrelated text near 0, another near 0.4), so each is calibrated on
@@ -77,6 +77,10 @@ HALF_LIFE_DAYS = 30
 # rather than steers.
 W_RANK, W_SEMANTIC, W_AFFINITY = 0.6, 0.25, 0.15
 PREF_BONUS = {1: 0.35, -1: -0.35}
+# Sites you use, from an imported browser history (browser_history.py): up to W_FAMILIAR for a site
+# visited FAMILIAR_FULL times or more (typed visits count double), fading with time since the last.
+W_FAMILIAR = 0.06
+FAMILIAR_FULL = 60
 _DOC_CACHE_MAX = 4000
 
 
@@ -141,12 +145,20 @@ def fragment(q: str) -> bool:
     return len(compact(q)) < 3
 
 
+@lru_cache(maxsize=50000)
+def _letters(text: str) -> Counter:
+    return Counter(text)
+
+
 def spelled_alike(a: str, b: str) -> bool:
     """The same search after removing spaces ("light house" / "lighthouse"), or one or two typos apart."""
     ca, cb = compact(a), compact(b)
     if ca == cb:
         return True
     if min(len(ca), len(cb)) < 5 or abs(len(ca) - len(cb)) > 2:
+        return False
+    # SequenceMatcher.quick_ratio from cached letter counts: same bound, without building a matcher.
+    if 2 * sum((_letters(ca) & _letters(cb)).values()) < 0.85 * (len(ca) + len(cb)):
         return False
     m = SequenceMatcher(None, ca, cb)  # the cheap upper bounds first: most pairs stop here
     return m.real_quick_ratio() >= 0.85 and m.quick_ratio() >= 0.85 and m.ratio() >= 0.85
@@ -203,14 +215,6 @@ def other_model(query: str, text: str) -> bool:
     return different_thing(query, text)
 
 
-def site_label(host: str) -> str:
-    """The name a site's address spells: platform.deepseek.com -> deepseek, mobbin.com -> mobbin."""
-    labels = host.removeprefix("www.").split(".")
-    while len(labels) > 1 and labels[-1] in ("com", "org", "net", "co", "in", "io", "ai", "app", "dev", "uk", "me", "tv", "gg", "so", "xyz"):
-        labels.pop()
-    return labels[-1] if labels else ""
-
-
 def site_pref(host: str, prefs: dict[str, int]) -> int:
     """A preference for example.com also covers news.example.com."""
     host = host.removeprefix("www.")
@@ -262,6 +266,20 @@ def _decay(at: float, now: float) -> float:
 
 
 @dataclass
+class _Index:
+    """Past searches ready for matching, kept in memory between searches. New and repeated searches
+    are merged in (`History.queries(since=...)`); a removal or an import rebuilds it."""
+    model: str
+    version: int
+    writes: int
+    seen: float                                         # latest last_at read
+    past: dict[str, dict] = field(default_factory=dict)  # norm -> entry (no fragments or utilities)
+    keys: list[str] = field(default_factory=list)        # rows of `matrix`
+    vecs: dict[str, np.ndarray] = field(default_factory=dict)
+    matrix: np.ndarray | None = None
+
+
+@dataclass
 class Personal:
     results: list = field(default_factory=list)
     related: list[dict] = field(default_factory=list)   # {"q", "last", "dots", "how"}
@@ -280,6 +298,9 @@ class Personalizer:
         self._thresholds: dict[str, float] = {}
         self._contexts: tuple | None = None
         self._topics: tuple | None = None  # (stamp, topics): rebuilt only when history changes
+        self._familiar: tuple[int, dict[str, float]] | None = None  # (history version, score by host)
+        self._index: _Index | None = None
+        self._clicks: tuple | None = None  # ((version, click_writes), pages, host_clicks)
 
     async def threshold(self, model: str) -> float:
         if model in RELATED:
@@ -303,6 +324,16 @@ class Personalizer:
             hit = (self.history.version, self.history.vectors(kind, model))
             self._stored[(kind, model)] = hit
         return hit[1]
+
+    def familiar(self, now: float | None = None) -> dict[str, float]:
+        """0..1 by host: how much you use each site, from an imported browser history."""
+        if self._familiar is None or self._familiar[0] != self.history.version:
+            now = time.time() if now is None else now
+            full = np.log1p(FAMILIAR_FULL)
+            scores = {host: min(1.0, float(np.log1p(h["visits"] + h["typed"])) / full) * (0.5 + 0.5 * _decay(h["last"], now))
+                      for host, h in self.history.familiar_hosts().items()}
+            self._familiar = (self.history.version, scores)
+        return self._familiar[1]
 
     # ------------------------------------------------------------ vectors
     def _name(self) -> str:
@@ -335,6 +366,54 @@ class Personalizer:
         used, vecs = await self._combine([q])
         return used, vecs[0]
 
+    async def _past_index(self, model: str) -> _Index | None:
+        """The in-memory index of past searches for `model`, brought up to date. None when the model
+        failed mid-way (matching then falls back to nothing for this search, as before)."""
+        h, ix = self.history, self._index
+        fresh = ix is None or ix.model != model or ix.version != h.version
+        if not fresh and ix.writes == h.writes:
+            return ix
+        writes = h.writes  # read before the query, so a search recorded meanwhile is picked up next time
+        rows = h.queries() if fresh else h.queries(since=ix.seen)
+        if fresh:
+            ix = _Index(model=model, version=h.version, writes=writes, seen=0.0)
+        added = {}
+        for e in rows:
+            ix.seen = max(ix.seen, e["last"] or 0.0)
+            if fragment(e["q"]) or utility(e["q"]):
+                continue
+            if e["norm"] not in ix.past:
+                added[e["norm"]] = e["q"]
+            ix.past[e["norm"]] = e
+        if added:
+            used, vecs = await self._vectors("q", added)
+            if used != model:
+                return None
+            new = [k for k in added if k in vecs]
+            ix.vecs.update({k: vecs[k] for k in new})
+            ix.keys.extend(new)
+            rows_new = np.stack([vecs[k] for k in new]) if new else None
+            if rows_new is not None:
+                ix.matrix = rows_new if ix.matrix is None else np.vstack([ix.matrix, rows_new])
+        ix.writes = writes
+        self._index = ix
+        return ix
+
+    async def prepare(self) -> None:
+        """Compute vectors for searches and opened pages that have none yet (after an import), off
+        the request path."""
+        model = self._name()
+        await self._past_index(model)
+        pages, _ = self._click_data()
+        await self._vectors("page", {p["url"]: f"{p['title']}. {p['snippet']}" for p in pages})
+
+    def _click_data(self) -> tuple[list[dict], list[dict]]:
+        """(opened pages, host clicks), re-read only when clicks were added or something was removed."""
+        stamp = (self.history.version, self.history.click_writes)
+        if self._clicks is None or self._clicks[0] != stamp:
+            self._clicks = (stamp, self.history.pages(), self.history.host_clicks())
+        return self._clicks[1], self._clicks[2]
+
     async def _past_scores(self, q: str) -> tuple[str, np.ndarray, float, dict, dict[str, float]]:
         """(model, query vector, cutoff, past searches by norm, score by norm) after the matching rules:
         utility searches and fragments are left out, spelling variants always match, and a one-word
@@ -342,16 +421,15 @@ class Personalizer:
         model, qvec = await self._query(q)
         thr = await self.threshold(model) * (CONTEXT_CUTOFF if RULES["context"] and model != LEXICAL.name else 1.0)
         qn = norm(q)
-        past = {e["norm"]: e for e in self.history.queries()
-                if e["norm"] != qn and not fragment(e["q"]) and not utility(e["q"])}
-        if utility(q) or fragment(q):
+        ix = await self._past_index(model)
+        if ix is None:  # the model failed: match against nothing, as when vectors were unavailable
+            past = {e["norm"]: e for e in self.history.queries() if e["norm"] != qn and not fragment(e["q"]) and not utility(e["q"])}
             return model, qvec, thr, past, {}
-        qmodel, qvecs = await self._vectors("q", {k: e["q"] for k, e in past.items()})
-        if qmodel != model or not qvecs:
+        past = {k: e for k, e in ix.past.items() if k != qn}
+        if utility(q) or fragment(q) or ix.matrix is None:
             return model, qvec, thr, past, {}
-        keys = list(qvecs)
-        matrix = np.stack([qvecs[k] for k in keys])
-        raw = matrix @ qvec
+        keys, qvecs = ix.keys, ix.vecs
+        raw = ix.matrix @ qvec
         if RULES["context"] and model != LEXICAL.name:  # word matching's cutoff was fitted without it
             raw = (1 - CONTEXT_MIX) * raw + CONTEXT_MIX * (self._context_matrix(model, keys, qvecs) @ qvec)
         short = word_count(q) <= 1
@@ -359,6 +437,8 @@ class Personalizer:
         initials = RULES["acronym"] and 2 <= len(cq) <= 5
         scores = {}
         for k, s in zip(keys, raw.tolist()):
+            if k == qn:
+                continue
             text = past[k]["q"]
             cp = compact(text)
             # The string rules only run where they can apply; most past searches stop at a length check.
@@ -378,13 +458,19 @@ class Personalizer:
         """Each past search's vector blended with the searches made around it, cached until history changes."""
         # Rebuilt after deletions, or once 25 searches have been added since: a session's context
         # changes slowly, and rebuilding on every search doubled its cost.
-        count = self.history.stats()["searches"]
+        count = len(keys)  # searches in the index; cheaper than counting rows on every search
         if self._contexts:
             (m, version, built, keyset), matrix = self._contexts
             if m == model and version == self.history.version and count - built < 25:
-                if keyset == tuple(keys):
+                if len(keys) == len(keyset) and keys[-1:] == list(keyset[-1:]):
                     return matrix
-                # Searches added since the last rebuild use their own vector until the next one.
+                # Searches added since the last rebuild use their own vector until the next one; the
+                # index only ever appends, so those are the rows after the ones already built.
+                if len(keys) > len(keyset) and tuple(keys[:len(keyset)]) == keyset:
+                    extra = np.stack([qvecs[k] / (np.linalg.norm(qvecs[k]) or 1) for k in keys[len(keyset):]]).astype(np.float32)
+                    matrix = np.vstack([matrix, extra])
+                    self._contexts = ((m, version, built, tuple(keys)), matrix)
+                    return matrix
                 pos = {k: i for i, k in enumerate(keyset)}
                 return np.stack([matrix[pos[k]] if k in pos else qvecs[k] / (np.linalg.norm(qvecs[k]) or 1) for k in keys])
         stamp = (model, self.history.version, count, tuple(keys))
@@ -466,7 +552,8 @@ class Personalizer:
         visits = self.history.visits([r.url for r in kept])
         affinity: Counter = Counter()
         opened: Counter = Counter()
-        for c in self.history.host_clicks() if mine else ():
+        all_pages, host_clicks = self._click_data() if mine else ([], [])
+        for c in host_clicks:
             s = 1.0 if c["norm"] == qn else sims.get(c["norm"], 0.0)
             if s >= thr:
                 affinity[c["host"]] += s * _decay(c["at"], now)
@@ -480,12 +567,14 @@ class Personalizer:
             w_sem = W_SEMANTIC if model != "lexical" else W_SEMANTIC / 2
             scored = []
             quality = signals(q, kept)
+            familiar = self.familiar(now) if mine else {}
             for i, r in enumerate(kept):
                 rank = 1 / (1 + 0.25 * i)  # the provider's order, independent of page length
                 aff = 1 - np.exp(-affinity.get(r.host, 0.0)) if opened[r.host] >= 2 else 0.0
                 pref = PREF_BONUS.get(site_pref(r.host, prefs), 0.0)
                 revisit = 0.08 if r.url in visits else 0.0
-                score = W_RANK * rank + w_sem * float(sem_n[i]) + W_AFFINITY * aff + pref + revisit + quality[i]
+                known = familiar.get(r.host) or familiar.get(r.host.partition(".")[2], 0.0)
+                score = W_RANK * rank + w_sem * float(sem_n[i]) + W_AFFINITY * aff + pref + revisit + quality[i] + W_FAMILIAR * known
                 scored.append((score, -i, r))
             scored.sort(reverse=True, key=lambda t: (t[0], t[1]))
             kept = [r for _, _, r in scored]
@@ -508,7 +597,7 @@ class Personalizer:
         # site (three pages of one site crowded out the page you wanted), and never a page for a
         # different model or version than the one searched ("iphone 15 pro" for "iphone 16 pro").
         on_page = {r.url for r in kept}
-        pages = [p for p in self.history.pages() if p["url"] not in on_page and p["url"] not in dismissed
+        pages = [p for p in all_pages if p["url"] not in on_page and p["url"] not in dismissed
                  and norm(p["q"] or "") not in dismissed] if mine else []
         known = self.known_word()
         if pages and RULES["site"]:

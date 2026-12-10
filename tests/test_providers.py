@@ -166,6 +166,7 @@ def test_categories_a_provider_lacks_come_from_duckduckgo(monkeypatch):
 
 
 def test_suggestions_follow_the_provider(monkeypatch):
+    monkeypatch.setattr(settings, "suggest_provider", "auto")
     urls = []
 
     def reply(request):
@@ -203,7 +204,7 @@ def ai_settings(**values):
 
 
 def test_resolve_and_readiness_name_what_is_missing():
-    s = ai_settings(ai_provider="anthropic")
+    s = ai_settings(ai_provider="anthropic", anthropic_auth="key")
     r = resolve(s)
     assert (r.base, r.model) == ("https://api.anthropic.com", "claude-haiku-5-5")
     assert readiness(s) == (False, "Add your Claude API key in Archer's settings (AI) to enable answers.")
@@ -375,7 +376,8 @@ def test_connection_checks_for_new_providers():
     assert ollama["ok"] and ollama["models"] == ["qwen3:8b"]
     assert not bad["ok"] and good["ok"] and "credit" in good["message"]
     assert not brave["ok"] and "credit" in brave["message"]
-    assert openai == {"ok": False, "message": "Add a key first."} or settings.openai_api_key
+    # With no key saved, OpenAI defaults to the person's ChatGPT plan, which needs a sign-in.
+    assert openai == {"ok": False, "message": "Sign in with ChatGPT first."} or settings.openai_api_key
 
 
 # ---------------------------------------------------------------- companion

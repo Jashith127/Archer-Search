@@ -113,6 +113,13 @@ def test_current_role_prefers_latest_start():
     ("fitgirl", "FitGirl Repacks", True),
     ("best laptop 2026", "Laptop", False),
     ("zendaya", "Zendaya", True),
+    # A sequel typed with a digit finds the article that spells the number out, and the reverse.
+    ("dune 3", "Dune: Part Three", True),
+    ("dune part three", "Dune: Part 3", True),
+    ("rocky 3", "Rocky III", True),
+    ("john wick 4", "John Wick: Chapter 4", True),
+    ("dune 3", "Dune: Part Two", False),
+    ("dune", "Dune: Part Three", True),
 ])
 def test_entity_title_match(q, title, ok):
     assert _matches(q, title) is ok

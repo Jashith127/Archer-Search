@@ -7,7 +7,7 @@
    number is a slider beside its exact value, and a large one offers preset sizes. #}
 {% from "pixel_mark.html" import pixel_mark %}
 {% set LOGOS = {"duckduckgo": "duckduckgo.com", "searxng": "docs.searxng.org", "google": "google.com", "brave": "brave.com",
-  "deepseek": "deepseek.com", "openai": "openai.com", "anthropic": "claude.ai", "ollama": "ollama.com", "openrouter": "openrouter.ai",
+  "deepseek": "deepseek.com", "openai": "openai.com", "anthropic": "claude.ai", "gemini": "gemini.google.com", "ollama": "ollama.com", "openrouter": "openrouter.ai",
   "serper": "serper.dev", "cse": "programmablesearchengine.google.com", "tmdb": "themoviedb.org",
   "b-helium": "helium.computer", "b-chrome": "chrome.com", "b-edge": "microsoftedgeinsider.com", "b-brave": "brave.com",
   "b-vivaldi": "vivaldi.com", "b-opera": "opera.com", "b-firefox": "firefox.com"} %}
@@ -88,6 +88,7 @@
   </fieldset>
   <p class="c-error" data-error role="alert" hidden></p>
 </div>
+{% elif spec.kind == "account" %}{{ account(spec, item, uid) }}
 {% elif choice %}
 <div class="c-row c-row--choice c-row--{{ choice }}" data-field="{{ spec.name }}" data-kind="choice"{% if spec.when %} data-when="{{ spec.when }}"{% endif %}{% if item.locked %} data-locked{% endif %}>
   {{ label_block(spec, item, id, true) }}
@@ -168,6 +169,41 @@
 {% endif %}
 {%- endmacro %}
 
+{# Connecting OpenAI or Claude: the person's own plan first, an API key as the quieter alternative.
+   The two radios hold the setting (openai_auth / anthropic_auth); companion.js fills the status from
+   /api/app/accounts and runs sign-in and sign-out, which apply at once rather than through Save. #}
+{% macro account(spec, item, uid="") -%}
+{% set provider = spec.name.split("_")[0] %}
+{% set chatgpt = provider == "openai" %}
+{% set id = "f-" ~ spec.name ~ uid %}
+<div class="c-row c-row--account" data-field="{{ spec.name }}" data-kind="choice"{% if spec.when %} data-when="{{ spec.when }}"{% endif %}{% if item.locked %} data-locked{% endif %}>
+  <fieldset class="c-sr"{% if item.locked %} disabled{% endif %}>
+    <legend>{{ spec.label }}</legend>
+    {% for o in spec.options %}<label><input type="radio" name="{{ spec.name }}{{ uid }}" value="{{ o.value }}" data-input data-label="{{ o.label }}"{% if o.value == item.value %} checked{% endif %}>{{ o.label }}</label>{% endfor %}
+  </fieldset>
+  <div class="c-account" data-account="{{ 'chatgpt' if chatgpt else 'claude' }}" data-when="{{ spec.name }}=account" data-state="checking">
+    <span class="c-account-mark">{{ logo(provider, "ChatGPT" if chatgpt else "Claude") }}</span>
+    <div class="c-account-text">
+      <b>{{ "Use your ChatGPT plan" if chatgpt else "Use your Claude plan" }}</b>
+      <span class="c-account-line" data-account-line role="status">Checking…</span>
+    </div>
+    <div class="c-account-actions">
+      {% if chatgpt %}
+      <button type="button" class="c-button c-button--primary" data-account-action="signin" hidden>Continue with ChatGPT</button>
+      {% else %}
+      <a class="c-button c-button--primary" data-account-install href="https://code.claude.com/docs/en/quickstart" target="_blank" rel="noopener" hidden>Get Claude Code</a>
+      <button type="button" class="c-button c-button--primary" data-account-action="signin" hidden>Sign in to Claude</button>
+      <button type="button" class="c-button c-button--quiet" data-account-action="check" hidden>Check again</button>
+      {% endif %}
+      <button type="button" class="c-button c-button--quiet" data-account-action="signout" hidden>Sign out</button>
+    </div>
+    <p class="c-account-note">{% if chatgpt %}Works with ChatGPT Go, Plus, Pro and Business. Answers count toward your plan's limits, shared with your other apps: <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener">see usage</a>.{% else %}Runs the Claude Code app on this computer with your sign-in. Needs a paid Claude plan; answers count toward its usage limits. Claude Code opens a terminal to sign in.{% endif %}</p>
+  </div>
+  <p class="c-account-or" data-when="{{ spec.name }}=account"><span>or</span> <button type="button" class="c-link" data-auth-switch="key">use {{ "an OpenAI" if chatgpt else "an Anthropic" }} API key instead</button></p>
+  <p class="c-account-or" data-when="{{ spec.name }}=key">Using an API key, billed by {{ "OpenAI" if chatgpt else "Anthropic" }}. <button type="button" class="c-link" data-auth-switch="account">Use your {{ "ChatGPT" if chatgpt else "Claude" }} plan instead</button></p>
+</div>
+{%- endmacro %}
+
 {% macro named(name, intro, items, uid="", tile=false) -%}
 {% for key in intro %}{% for spec in intro[key][2] if spec.name == name %}{{ field(spec, items, uid, tile) }}{% endfor %}{% endfor %}
 {%- endmacro %}
@@ -237,74 +273,79 @@
   {%- elif st == "no_suggestions" %}Archer is the default but was added by hand, so the address bar shows no suggestions. Delete it, then follow the steps below.
   {%- elif st == "found" %}Archer is ready to add{% if not setup.active %}: activate it under <b>Inactive shortcuts</b>, then{% else %}:{% endif %} make it the default.
   {%- elif st == "manual" %}Archer was added by hand, so it can't give suggestions. Delete it, then follow the steps below.
-  {%- else %}Archer isn't added yet.{% endif -%}
+  {%- else %}Not set up yet.{% endif -%}
 </p>
 {% endif %}
 {%- endmacro %}
 
 {% macro browser_list(browsers) -%}
+{#- One row per installed browser. Its button does the next thing for its state (companion.needs_discovery);
+    data-state is what companion.js compares with /api/app/browsers to redraw the list when it changes. -#}
 <div class="c-browsers" data-browsers>
   {% for b in browsers %}
   {% set st = b.archer.state if b.archer else "" %}
-  <div class="c-browser{% if st == 'ready' %} is-ready{% elif st %} is-warn{% endif %}">
+  <div class="c-browser{% if st == 'ready' %} is-ready{% elif st %} is-warn{% endif %}"{% if b.archer %} data-state="{{ st }}{{ '+active' if b.archer.active }}" data-browser-row="{{ b.id }}"{% endif %}>
     {{ logo("b-" ~ b.id, b.name) }}
     <div class="c-browser-text">
-      <span class="c-browser-name"><b>{{ b.name }}</b>{% if b.default %}<em class="c-badge">Default</em>{% endif %}</span>
-      <p>{{ "Opens its search engine settings" if b.chromium else "Search settings, then add Archer from its address bar" }}</p>
-      {{ search_state(b.archer, b.suggest_field) }}
+      <span class="c-browser-name"><b>{{ b.name }}</b>{% if b.default %}<em class="c-badge">Your default browser</em>{% endif %}</span>
+      {% if b.archer %}{{ search_state(b.archer, b.suggest_field) }}
+      {% else %}<p class="c-browser-state c-browser-state--warn">Opens Archer. Right-click the address bar, choose <b>Add “Archer”</b>, then pick it in <b>Settings → Search</b>.</p>{% endif %}
     </div>
-    <button type="button" class="c-button" data-browser="{{ b.id }}">Open settings ↗</button>
+    {% if st == "ready" %}
+    <button type="button" class="c-button c-button--quiet" data-browser="{{ b.id }}">Open settings</button>
+    {% elif st in ("", "missing") %}
+    <button type="button" class="c-button{{ ' c-button--primary' if b.default }}" data-browser="{{ b.id }}">Set up {{ b.name.split(" ")[-1] }}</button>
+    {% else %}
+    <button type="button" class="c-button{{ ' c-button--primary' if b.default }}" data-browser="{{ b.id }}">Open settings</button>
+    {% endif %}
   </div>
   {% else %}
-  <p class="c-empty">No supported browser was found in its usual place. Open your browser's search engine settings yourself.</p>
+  <p class="c-empty">No supported browser was found in its usual place. Use the steps below in your browser's search engine settings.</p>
   {% endfor %}
 </div>
 {%- endmacro %}
 
-{# The three ways to add Archer, one tab each; the default browser's way opens first. #}
+{# How the button's setup goes, and adding Archer by hand when that isn't possible. #}
 {% macro browser_guides(browsers, search_url, suggest_url, fallback_search_url="") -%}
 {% set main = (browsers|selectattr("default")|first) %}
-{% set first = "helium" if not main or main.id == "helium" else "firefox" if main.id == "firefox" else "chromium" %}
+{% set first = "firefox" if main and main.id == "firefox" else "chromium" %}
+{% set host = search_url.split("/search")[0]|replace("http://", "") %}
 <div class="c-guides" data-guides="{{ first }}">
   <div class="c-guide-tabs" role="tablist" aria-label="Browser">
-    <button type="button" role="tab" data-guide-tab="helium">{{ logo("b-helium", "Helium", "sm") }}Helium</button>
-    <button type="button" role="tab" data-guide-tab="chromium">{{ logo("b-chrome", "Chrome", "sm") }}Chrome, Edge, Brave, Opera</button>
+    <button type="button" role="tab" data-guide-tab="chromium">{{ logo("b-chrome", "Chrome", "sm") }}Chrome, Edge, Brave, Helium</button>
     <button type="button" role="tab" data-guide-tab="firefox">{{ logo("b-firefox", "Firefox", "sm") }}Firefox</button>
   </div>
-  <div class="c-guide" role="tabpanel" data-guide="helium">
+  <div class="c-guide" role="tabpanel" data-guide="chromium">
     <ol class="c-steps">
-      <li>In <b>Search engine → Manage search engines and site search</b>, find <b>Site search</b> and click <b>Add</b>. Already added? Open Archer's <b>⋮</b> menu and choose <b>Edit</b>.</li>
-      <li>Copy in the values below, including the suggestions URL.</li>
-      <li>Open the <b>⋮</b> menu next to Archer and choose <b>Make default</b>.</li>
-    </ol>
-    {{ copy_rows([("Name", "Archer"), ("Shortcut", "ar"), ("URL with %s in place of query", search_url), ("Suggestions URL with %s in place of query", suggest_url)]) }}
-  </div>
-  <div class="c-guide" role="tabpanel" data-guide="chromium" hidden>
-    <ol class="c-steps">
-      <li>Open <a href="/" target="_blank" rel="noopener">Archer's home page</a> once in the browser. It picks Archer up from there, with its suggestions.</li>
-      <li>In <b>Search engine → Manage search engines and site search</b>, find Archer under <b>Inactive shortcuts</b> and click <b>Activate</b>.</li>
-      <li>Open the <b>⋮</b> menu next to Archer and choose <b>Make default</b>. You can edit its shortcut to <code>ar</code>.</li>
+      <li>Click <b>Set up</b> above. The browser opens Archer, which is how it finds Archer and its suggestions, then its search engine settings.</li>
+      <li>Under <b>Inactive shortcuts</b>, click <b>Activate</b> next to Archer. Not listed yet? Reload the settings page.</li>
+      <li>Open the <b>⋮</b> menu next to Archer and choose <b>Make default</b>. This page turns green when it's done.</li>
     </ol>
     <div class="c-mock" aria-hidden="true">
       <div class="c-mock-bar"><i></i><i></i><i></i><span>Inactive shortcuts</span></div>
       <div class="c-mock-list">
-        <div class="c-mock-row"><span class="c-mock-mark">{{ pixel_mark(14) }}</span><b>Archer</b><code>{{ search_url.split("/search")[0]|replace("http://", "") }}</code><span class="c-mock-btn">Activate</span></div>
+        <div class="c-mock-row"><span class="c-mock-mark">{{ pixel_mark(14) }}</span><b>Archer</b><code>{{ host }}</code><span class="c-mock-btn">Activate</span></div>
         <div class="c-mock-row is-dim"><span class="c-mock-mark"></span><b>Other site</b><code>example.com</code><span class="c-mock-btn">Activate</span></div>
       </div>
     </div>
-    <p class="c-foot c-foot--warn">Don't use <b>Add</b> here: a hand-added Archer has no suggestions and stops the browser from picking up the real one. If you added it by hand, delete that entry and start again.</p>
-    {% if fallback_search_url %}<p class="c-foot">If searches don't reach Archer, use <code>{{ fallback_search_url }}</code> instead.</p>{% endif %}
+    <p class="c-foot c-foot--warn">Avoid <b>Add</b> in Chrome, Edge and Brave: their dialog has no suggestions field, so a hand-added Archer gives no address-bar suggestions and hides the real one.</p>
   </div>
   <div class="c-guide" role="tabpanel" data-guide="firefox" hidden>
     <ol class="c-steps">
-      <li>Open <a href="/" target="_blank" rel="noopener">Archer's home page</a> in Firefox.</li>
+      <li>Click <b>Set up Firefox</b> above, or open <a href="/" target="_blank" rel="noopener">Archer's home page</a> in Firefox.</li>
       <li>Right-click the address bar and choose <b>Add “Archer”</b>.</li>
       <li>In <b>Settings → Search</b>, choose Archer as the default search engine.</li>
     </ol>
     <div class="c-mock" aria-hidden="true">
-      <div class="c-mock-url"><svg><use href="#c-search"/></svg><span>{{ search_url.split("/search")[0]|replace("http://", "") }}</span></div>
+      <div class="c-mock-url"><svg><use href="#c-search"/></svg><span>{{ host }}</span></div>
       <div class="c-mock-menu"><span>Paste and go</span><span>Select all</span><span class="is-on">Add “Archer”</span></div>
     </div>
   </div>
+  <details class="c-manual">
+    <summary>Add Archer by hand instead</summary>
+    <p class="c-foot">In <b>Manage search engines and site search</b>, click <b>Add</b> next to Site search and paste these. Only Helium's dialog takes the suggestions URL.</p>
+    {{ copy_rows([("Name", "Archer"), ("Shortcut", "ar"), ("URL with %s in place of query", search_url), ("Suggestions URL with %s in place of query", suggest_url)]) }}
+    {% if fallback_search_url %}<p class="c-foot">If searches don't reach Archer, use <code>{{ fallback_search_url }}</code> as the URL.</p>{% endif %}
+  </details>
 </div>
 {%- endmacro %}

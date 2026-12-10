@@ -345,11 +345,13 @@ async def search(client: httpx.AsyncClient, name: str, q: str, category: str, pa
 # --------------------------------------------------------------- suggestions
 
 def suggestion_source() -> str:
-    """Where address-bar suggestions come from. 'auto' follows the search provider."""
+    """Where address-bar suggestions come from. 'auto' follows the search provider, except that SearXNG
+    gets Google's keyless suggestions: SearXNG would ask its autocompleter (DuckDuckGo) on every
+    keystroke from this computer, spending the same rate limits its result engines need."""
     choice = settings.suggest_provider
     if choice != "auto":
         return choice
-    return {"searxng": "searxng", "google": "google"}.get(settings.search_provider, "duckduckgo")
+    return {"searxng": "google", "google": "google"}.get(settings.search_provider, "duckduckgo")
 
 
 async def suggest(client: httpx.AsyncClient, source: str, q: str, timeout: float) -> list:

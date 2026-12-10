@@ -26,7 +26,7 @@
   <div class="hero-head">
     <div class="hero-head-main">
       {{ hero_badge(e.badge.icon, e.badge.label, flag=e.flag if show_flag else "") }}
-      <h1 class="hero-title">{{ e.title }}</h1>
+      <h1 class="hero-title" title="{{ e.title }}">{{ e.title|display_title }}</h1>
       {% if e.description %}<p class="hero-sub">{{ e.description[:1]|upper }}{{ e.description[1:] }}</p>{% endif %}
       {% if e.others %}
       {# Other things this name means; each keeps the search and pins the panel to that article. #}

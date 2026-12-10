@@ -44,6 +44,34 @@ SERVICE_BRANDS = {
 }
 
 
+# Where a film in cinemas is booked, by country (name, URL; {q} is the title). Big national chains and
+# ticketing apps only; elsewhere the panel offers showtimes alone. Only Fandango's search takes a title.
+TICKETS = {
+    "IN": [("BookMyShow", "https://in.bookmyshow.com/"), ("District", "https://www.district.in/movies/"),
+           ("PVR INOX", "https://www.pvrcinemas.com/")],
+    "US": [("Fandango", "https://www.fandango.com/search?q={q}"), ("AMC", "https://www.amctheatres.com/movies"),
+           ("Atom Tickets", "https://www.atomtickets.com/")],
+    "GB": [("Odeon", "https://www.odeon.co.uk/"), ("Vue", "https://www.myvue.com/"),
+           ("Cineworld", "https://www.cineworld.co.uk/")],
+    "CA": [("Cineplex", "https://www.cineplex.com/")],
+    "AU": [("Event Cinemas", "https://www.eventcinemas.com.au/"), ("Hoyts", "https://www.hoyts.com.au/")],
+}
+# Wikidata country items for the home countries above, to pick the local release date (P577 + P291).
+COUNTRY_QIDS = {"IN": "Q668", "US": "Q30", "GB": "Q145", "CA": "Q16", "AU": "Q408", "DE": "Q183", "FR": "Q142",
+                "ES": "Q29", "IT": "Q38", "JP": "Q17", "KR": "Q884", "BR": "Q155", "MX": "Q96", "SG": "Q334",
+                "AE": "Q878", "NL": "Q55", "SE": "Q34", "NZ": "Q664", "IE": "Q27", "ZA": "Q258"}
+# Films stay "in cinemas" for about this long after release before the panel goes back to streaming.
+THEATRICAL_DAYS = 42
+
+
+def tickets(country: str, title: str) -> dict:
+    """Booking links and a showtimes search for a film in (or coming to) cinemas."""
+    q = quote_plus(title)
+    return {"sites": [{"name": n, "url": u.format(q=q)} for n, u in TICKETS.get(country.upper(), [])],
+            "showtimes": f"https://www.google.com/search?q={quote_plus(title + ' showtimes')}",
+            "trailer": f"https://www.youtube.com/results?search_query={quote_plus(title + ' official trailer')}"}
+
+
 def country_name(code: str) -> str:
     return COUNTRY_NAMES.get(code.upper(), code.upper())
 

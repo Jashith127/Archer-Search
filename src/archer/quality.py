@@ -4,10 +4,14 @@
   * engine agreement: a result several engines returned independently is likelier to be good
   * duplicates: the same page under another URL (www, trailing slash, AMP, tracking query) is pushed down
   * freshness: only when the query asks for recent things ("latest", "news", "today", this year)
+  * site name: a search that is a site's name ("hostinger", "skiplagged") puts that site first; a
+    short search that names one among other words ("discord phoenix reddit") nudges it up
 """
 from __future__ import annotations
 
 import re
+from collections import Counter
+from functools import lru_cache
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
@@ -18,6 +22,12 @@ W_AGREE = 0.015      # per extra engine, up to AGREE_MAX
 AGREE_MAX = 0.03
 DUP_PENALTY = -0.10  # about two places down from where the duplicate sat
 W_FRESH = 0.10
+# A search that is exactly a site's name is a way to that site (navigational): enough to lift it
+# over the two places above it. A site named among a few other words gets a nudge of about one place.
+W_SITE_IS_QUERY = 0.25
+W_SITE_IN_QUERY = 0.08
+SITE_WORDS_MAX = 4
+_TLDS = {"com", "org", "net", "co", "in", "io", "ai", "app", "dev", "uk", "me", "tv", "gg", "so", "xyz", "edu", "gov", "us", "de"}
 
 # Words that mean "recent" on their own; "new", "live", "results" and "update" were left out because
 # they appear in names and how-tos ("new york", "live stream", "update windows").
@@ -38,6 +48,28 @@ def canonical(url: str) -> str:
     return f"{host}{path}"
 
 
+@lru_cache(maxsize=16384)
+def site_label(host: str) -> str:
+    """The name a site's address spells: platform.deepseek.com -> deepseek, mobbin.com -> mobbin."""
+    labels = host.lower().removeprefix("www.").split(".")
+    while len(labels) > 1 and labels[-1] in _TLDS:
+        labels.pop()
+    return labels[-1] if labels else ""
+
+
+def site_named(q: str, host: str) -> float:
+    """How strongly the query names this result's site: W_SITE_IS_QUERY, W_SITE_IN_QUERY or 0."""
+    label = site_label(host)
+    if len(label) < 3:
+        return 0.0
+    words = re.findall(r"[a-z0-9]+", q.casefold())
+    if "".join(words) == label:
+        return W_SITE_IS_QUERY
+    if len(words) <= SITE_WORDS_MAX and len(label) >= 4 and label in words:
+        return W_SITE_IN_QUERY
+    return 0.0
+
+
 def _age_days(date: str, now: datetime) -> float | None:
     if not date:
         return None
@@ -56,7 +88,7 @@ def signals(q: str, results: list, *, now: datetime | None = None) -> list[float
     seen: set[str] = set()
     out = []
     for r in results:
-        adj = min(AGREE_MAX, W_AGREE * max(0, len(r.engines) - 1))
+        adj = min(AGREE_MAX, W_AGREE * max(0, len(r.engines) - 1)) + site_named(q, r.host)
         key = canonical(r.url)
         if key in seen:
             adj += DUP_PENALTY

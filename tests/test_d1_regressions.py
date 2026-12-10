@@ -69,11 +69,10 @@ def test_sent_ids_limits_the_validation_universe():
 
 # --------------------------------------------------------------- U3 snippet-only rule
 
-def test_summary_cannot_rest_only_on_unverified_snippets():
+def test_summary_on_unverified_snippets_is_marked_as_excerpts():
     evidence = [Evidence("S1", "Title", "https://example.com/", "The temperature is 24 degrees.")]
     raw = {"kind": "summary", "text": "The temperature is 24 degrees.", "citations": ["S1"]}
-    with pytest.raises(AIError, match="unsupported"):
-        validate_block(raw, evidence, first=True)
+    assert validate_block(raw, evidence, first=True)["basis"] == "excerpts"
 
 
 def test_summary_is_allowed_once_one_cited_page_was_read():
@@ -93,17 +92,18 @@ def test_snippet_remains_usable_as_cited_prose():
     assert validate_block(raw, evidence, first=True)["kind"] == "paragraph"
 
 
-def test_snippet_only_summary_is_recoverable_not_fatal():
-    """It must be droppable, so one such block cannot end an answer."""
-    from archer.ai_service import _recoverable
-    evidence = [Evidence("S1", "Title", "https://example.com/", "The temperature is 24 degrees.")]
-    try:
-        validate_block({"kind": "summary", "text": "The temperature is 24 degrees.",
-                        "citations": ["S1"]}, evidence, first=True)
-    except AIError as exc:
-        assert _recoverable(exc) == "unsupported"
-    else:
-        raise AssertionError("expected a failure")
+def test_snippet_only_summary_is_kept_and_marked():
+    """Dropping it left answers with no bottom line, only "Archer's take". It stays, labelled as
+    resting on search excerpts; a summary on a read page carries no label."""
+    evidence = [Evidence("S1", "Title", "https://example.com/", "The temperature is 24 degrees."),
+                Evidence("S2", "Read", "https://example.org/", "The temperature is 24 degrees.",
+                         kind="page", verified=True)]
+    block = validate_block({"kind": "summary", "text": "The temperature is 24 degrees.",
+                            "citations": ["S1"]}, evidence, first=True)
+    assert block["kind"] == "summary" and block["basis"] == "excerpts"
+    read = validate_block({"kind": "summary", "text": "The temperature is 24 degrees.",
+                           "citations": ["S2"], "basis": "excerpts"}, evidence, first=True)
+    assert read["basis"] == ""
 
 
 # --------------------------------------------------------------- evidence scope (D-2)

@@ -669,13 +669,12 @@ def test_summary_facts_callouts_and_highlights_are_validated():
     with pytest.raises(AIError):  # a callout is a factual claim
         validate_block({"kind": "callout", "tone": "tip", "text": "Charge overnight."}, evidence)
 
-    # The same assertions hold against a snippet for everything except the summary,
-    # which a snippet alone may no longer carry.
+    # The same assertions hold against a snippet; a summary on a snippet alone is kept but
+    # marked as resting on search excerpts.
     snippet = [Evidence("S2", "Spec", "https://example.org/",
                         "The battery is 5000 mAh and lasts about two days. Avoid fast chargers above 45 W.")]
-    with pytest.raises(AIError, match="unverified"):
-        validate_block({"kind": "summary", "text": "It lasts about two days.", "citations": ["S2"]},
-                       snippet, first=True)
+    assert validate_block({"kind": "summary", "text": "It lasts about two days.", "citations": ["S2"]},
+                          snippet, first=True)["basis"] == "excerpts"
     assert validate_block({"kind": "callout", "tone": "warning", "text": "Avoid chargers above 45 W.",
                            "citations": ["S2"]}, snippet, first=True)["tone"] == "warning"
 

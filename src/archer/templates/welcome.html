@@ -27,9 +27,9 @@
       <h1 class="w-greeting">Welcome to Archer. <span>A search engine that runs on your computer.</span></h1>
       <p class="w-lede">Clean results, answer cards, and AI only when you want it. This takes about two minutes, and you can change everything later.</p>
       <div class="w-facts">
-        <div class="tile w-fact"><span class="tile-label"><svg class="tile-icon" aria-hidden="true"><use href="#c-lock"/></svg>Private</span><p>No account and no tracking. Settings and history stay in files on this computer.</p></div>
-        <div class="tile w-fact"><span class="tile-label"><svg class="tile-icon" aria-hidden="true"><use href="#c-search"/></svg>Results</span><p>DuckDuckGo with no setup, your own SearXNG, Google or Brave.</p></div>
-        <div class="tile w-fact w-fact--ai"><span class="tile-label"><svg class="tile-icon" aria-hidden="true"><use href="#u-sparkle"/></svg>AI</span><p>DeepSeek, OpenAI, Claude, OpenRouter, local models with Ollama, or none at all.</p></div>
+        <p class="w-fact"><b>Private</b>No account and no tracking. Settings and history stay in files on this computer.</p>
+        <p class="w-fact"><b>Your choice of results</b>DuckDuckGo with no setup, your own SearXNG, Google or Brave.</p>
+        <p class="w-fact"><b>AI only if you want it</b>DeepSeek, OpenAI, Claude, OpenRouter, local models with Ollama, or none at all.</p>
       </div>
     </section>
 
@@ -45,11 +45,11 @@
 
     {# ---------------------------------------------------------------- ai #}
     <section class="w-step" data-step="ai" hidden>
-      {{ step_head(3, "Choose an AI for answers", "DeepSeek is recommended: fast, cited, and a typical answer costs a fraction of a cent. You can skip AI entirely.") }}
+      {{ step_head(3, "Choose an AI for answers", "Use the ChatGPT or Claude plan you already pay for, a free Gemini key, or DeepSeek (a typical answer costs a fraction of a cent). You can skip AI entirely.") }}
       {{ feature("w-no-ai", "Skip AI for now", "Archer works as a normal search engine. Turn AI on later in the companion app.", "", 'data-no-ai') }}
       {{ named("ai_provider", intro, items, "-w") }}
       <div class="c-list c-list--attached" data-ai-fields>
-        {% for name in ("deepseek_api_key", "openai_api_key", "anthropic_api_key", "openrouter_api_key", "ai_api_key", "ai_model", "ollama_context") %}{{ named(name, intro, items, "-w") }}{% endfor %}
+        {% for name in ("openai_auth", "anthropic_auth", "deepseek_api_key", "openai_api_key", "anthropic_api_key", "gemini_api_key", "openrouter_api_key", "ai_api_key", "ai_model", "ollama_context") %}{{ named(name, intro, items, "-w") }}{% endfor %}
         {% for spec in intro.ai[2] if spec.name == "ai_base_url" %}{{ field(spec, items, "-w") }}{% endfor %}
       </div>
       <div data-ai-fields-mode>
@@ -94,7 +94,7 @@
     <section class="w-step" data-step="browser" hidden>
       {{ step_head(6, "Search from your address bar", "Browsers don't let apps change their search engine, so this takes a few clicks. Archer opens the right page for you.") }}
       {{ browser_list(state.app.browsers) }}
-      {{ group_head("Add Archer") }}
+      {{ group_head("How it works") }}
       {{ browser_guides(state.app.browsers, search_url, suggest_url) }}
     </section>
 

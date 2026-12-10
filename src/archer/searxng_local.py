@@ -161,9 +161,110 @@ def default_settings() -> str:
             "  image_proxy: false\n"
             "search:\n"
             "  autocomplete: \"duckduckgo\"\n"
+            + SUSPENSIONS +
             "  formats:\n"
             "    - html\n"
             "    - json\n")
+
+
+# How long SearXNG benches an engine after it pushes back, in seconds. Upstream's defaults are made
+# for public instances (a Cloudflare CAPTCHA: 15 days, a reCAPTCHA: 7 days); for one person's searches
+# a recovered engine should be back within minutes, and one retry per period is as gentle as a restart.
+SUSPENSIONS = ("  suspended_times:  # Archer: shorter than SearXNG's defaults (seconds)\n"
+               "    SearxEngineAccessDenied: 600\n"
+               "    SearxEngineCaptcha: 600\n"
+               "    SearxEngineTooManyRequests: 120\n"
+               "    cf_SearxEngineCaptcha: 1800\n"
+               "    cf_SearxEngineAccessDenied: 1800\n"
+               "    recaptcha_SearxEngineCaptcha: 1800\n")
+
+
+def with_suspensions(settings_text: str) -> str:
+    """Archer's settings.yml with SUSPENSIONS in its `search:` section. A file that already sets
+    suspended_times, or that Archer didn't create, is left as it is."""
+    if not settings_text.startswith("# SearXNG for Archer") or "suspended_times:" in settings_text:
+        return settings_text
+    lines = settings_text.splitlines(keepends=True)
+    for i, line in enumerate(lines):
+        if line.rstrip() == "search:":
+            return "".join(lines[:i + 1]) + SUSPENSIONS + "".join(lines[i + 1:])
+    return settings_text
+
+
+def _sync_suspensions() -> None:
+    path = ROOT / "settings.yml"
+    try:
+        text = path.read_text(encoding="utf-8")
+        updated = with_suspensions(text)
+        if updated != text:
+            path.write_text(updated, encoding="utf-8")
+    except OSError:
+        pass
+
+
+# ------------------------------------------------------------ engines
+
+# SearXNG loads every engine it ships (350+) at start, though only ~80 are on by default; loading
+# just those starts it about a second sooner. The Tor engines can't load without a Tor proxy.
+ENGINES_MARK = "  # Archer: load only the engines SearXNG turns on by default (a faster start). Delete this block to load all."
+NEVER_LOAD = {"ahmia", "torch"}
+
+
+def default_engines(src: Path) -> list[str]:
+    """Names of the engines a release enables by default, read from its own searx/settings.yml
+    (each engine is a `  - name:` entry; `disabled: true` or `inactive: true` turns one off)."""
+    names, current, off = [], None, False
+    in_engines = False
+    for line in (src / "searx" / "settings.yml").read_text(encoding="utf-8").splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if not line.startswith(" "):  # a top-level key ends the engines list
+            if current and not off:
+                names.append(current)
+            current, off, in_engines = None, False, line.rstrip() == "engines:"
+            continue
+        if not in_engines:
+            continue
+        if line.startswith("  - name:"):
+            if current and not off:
+                names.append(current)
+            current, off = line.split(":", 1)[1].strip().strip("'\""), False
+        elif line.split("#", 1)[0].strip().lower() in ("disabled: true", "inactive: true"):
+            off = True
+    if current and not off:
+        names.append(current)
+    return [n for n in names if n not in NEVER_LOAD]
+
+
+def trim_engines(settings_text: str, engines: list[str]) -> str:
+    """settings.yml with Archer's keep_only block in place of `use_default_settings: true` (or an
+    older Archer block). A file someone set up differently is left as it is."""
+    block = "use_default_settings:\n" + ENGINES_MARK + "\n  engines:\n    keep_only:\n" + \
+        "".join(f'      - "{name}"\n' for name in engines)
+    lines = settings_text.splitlines(keepends=True)
+    for i, line in enumerate(lines):
+        if line.rstrip() == "use_default_settings: true":
+            return "".join(lines[:i]) + block + "".join(lines[i + 1:])
+        if line.rstrip() == "use_default_settings:" and i + 1 < len(lines) and lines[i + 1].rstrip() == ENGINES_MARK:
+            end = i + 2
+            while end < len(lines) and lines[end].startswith("  "):
+                end += 1
+            return "".join(lines[:i]) + block + "".join(lines[end:])
+    return settings_text
+
+
+def _sync_engines(release: Release) -> None:
+    path = ROOT / "settings.yml"
+    try:
+        text = path.read_text(encoding="utf-8")
+        engines = default_engines(release.src)
+        if len(engines) < 20:
+            return  # the release's settings didn't parse as expected: keep loading everything
+        trimmed = trim_engines(text, engines)
+        if trimmed != text:
+            path.write_text(trimmed, encoding="utf-8")
+    except OSError:
+        pass
 
 
 def port_free(candidate: int) -> bool:
@@ -464,6 +565,15 @@ def running() -> bool:
     return _proc is not None and _proc.poll() is None
 
 
+_starting = threading.Event()  # set while start() waits for /healthz
+
+
+def starting() -> bool:
+    """Archer launched SearXNG and it isn't answering yet. Granian opens the port at once but
+    its worker needs several seconds to load, and a search sent meanwhile just sits there."""
+    return _starting.is_set()
+
+
 def log_lines() -> list[str]:
     return list(_log)
 
@@ -484,6 +594,8 @@ def start(wait: float = 60) -> bool:
             _log.append(f"Port {port_} is in use by another program.")
             return False
         _log.clear()
+        _sync_engines(release)
+        _sync_suspensions()
         try:
             # `python -m granian`, not Scripts\granian.exe: uv's script trampoline can't resolve the
             # managed Python's version junction and exits before Granian starts.
@@ -493,19 +605,23 @@ def start(wait: float = 60) -> bool:
             _proc = None
             return False
         threading.Thread(target=_pump, args=(_proc.stdout,), daemon=True, name="searxng-log").start()
-        deadline = time.monotonic() + wait
-        while time.monotonic() < deadline:
-            if _proc.poll() is not None:
-                _log.append(f"SearXNG exited with {_proc.poll()} while starting.")
-                _proc = None
-                return False
-            if _healthy(port_) and _proc.poll() is None:
-                return True
-            time.sleep(0.25)
-        _log.append(f"SearXNG didn't answer within {wait:.0f} s.")
-        _proc.kill_tree()
-        _proc = None
-        return False
+        _starting.set()
+        try:
+            deadline = time.monotonic() + wait
+            while time.monotonic() < deadline:
+                if _proc.poll() is not None:
+                    _log.append(f"SearXNG exited with {_proc.poll()} while starting.")
+                    _proc = None
+                    return False
+                if _healthy(port_) and _proc.poll() is None:
+                    return True
+                time.sleep(0.1)
+            _log.append(f"SearXNG didn't answer within {wait:.0f} s.")
+            _proc.kill_tree()
+            _proc = None
+            return False
+        finally:
+            _starting.clear()
 
 
 def stop() -> None:

@@ -9,7 +9,7 @@ from archer.config import settings
 def default_providers(monkeypatch):
     monkeypatch.setattr(settings, "search_provider", "searxng")
     monkeypatch.setattr(settings, "search_fallback", False)
-    monkeypatch.setattr(settings, "suggest_provider", "auto")
+    monkeypatch.setattr(settings, "suggest_provider", "searxng")  # the mocked SearXNG; "auto" would ask Google for real
     monkeypatch.setattr(settings, "ai_provider", "deepseek")
     monkeypatch.setattr(settings, "ai_model", "")
     monkeypatch.setattr(settings, "ai_base_url", "")

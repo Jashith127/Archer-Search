@@ -7,4 +7,9 @@ import os
 for _var in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS"):
     os.environ.setdefault(_var, "1")
 
-__version__ = "0.2.0"
+# Read from the installed package metadata, so it always matches pyproject.toml.
+try:
+    from importlib.metadata import PackageNotFoundError, version as _version
+    __version__ = _version("archer")
+except PackageNotFoundError:  # running from a source tree that was never installed
+    __version__ = "0.4.0"

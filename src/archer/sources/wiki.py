@@ -10,6 +10,7 @@ import httpx
 
 from archer.config import settings
 from archer.sources import TTLCache, watch
+from archer.sources.watch import tickets as watch_tickets
 
 WP_API = "https://en.wikipedia.org/w/api.php"
 WD_API = "https://www.wikidata.org/w/api.php"
@@ -110,7 +111,7 @@ TILE_ICONS = {
     "Age": "calendar", "Died": "calendar", "Born in": "pin", "Parents": "users", "Spouse": "heart",
     "Height": "ruler", "Occupation": "briefcase", "Team": "shield", "Position": "target", "Number": "hash",
     "Office": "landmark", "Party": "flag", "Organisation": "building", "Net worth": "coins",
-    "Notable work": "book", "Released": "calendar", "Publisher": "building", "Platforms": "gamepad",
+    "Notable work": "book", "Released": "calendar", "Releasing": "calendar", "Publisher": "building", "Platforms": "gamepad",
     "Game modes": "users", "Series": "layers", "Engine": "cube", "Units sold": "chart", "Composer": "music", "Runtime": "clock", "Director": "film",
     "Box office": "coins", "Genre": "tag", "Aired": "tv", "Seasons": "layers", "Episodes": "list",
     "Network": "tv", "Author": "pen", "Published": "calendar", "Pages": "book", "Formed": "calendar",
@@ -160,8 +161,16 @@ SOCIAL = {
 _STOP = {"the", "a", "an", "of", "and", "vs", "v", "in", "on", "for", "to", "is", "who", "what"}
 
 
+# Sequel numbers as people type them ("dune 3") and as Wikipedia titles them ("Dune: Part Three",
+# "Rocky III") fold to one token. Single-letter numerals (i, v, x) are left alone: they are words too.
+_NUMBERS = {w: str(n) for n, w in enumerate(
+    "zero one two three four five six seven eight nine ten eleven twelve".split())}
+_NUMBERS.update({r: str(n) for n, r in ((2, "ii"), (3, "iii"), (4, "iv"), (6, "vi"), (7, "vii"), (8, "viii"),
+                                        (9, "ix"), (11, "xi"), (12, "xii"))})
+
+
 def _norm_tokens(text: str) -> list[str]:
-    return [t for t in re.sub(r"[^\w]+", " ", text.lower()).split() if t]
+    return [_NUMBERS.get(t, t) for t in re.sub(r"[^\w]+", " ", text.lower()).split() if t]
 
 
 def _matches(query: str, title: str) -> bool:
@@ -341,6 +350,44 @@ def _fmt_time(value: dict | None) -> tuple[str, int | None, date | None]:
     return str(y), y, None
 
 
+def _release(entity: dict, country: str) -> dict | None:
+    """The release date that matters to the reader: the home country's (P577 qualified by P291) when
+    Wikidata has one, else the earliest. Festival premieres usually carry their own place, so a film
+    that premiered at Venice but opens at home next month reads as upcoming, which it is for the reader."""
+    home = watch.COUNTRY_QIDS.get(country.upper(), "")
+    dated = []
+    for claim in entity.get("claims", {}).get("P577", []):
+        snak = claim.get("mainsnak", {})
+        if claim.get("rank") == "deprecated" or snak.get("snaktype") != "value":
+            continue
+        value = snak["datavalue"]["value"]
+        places = {q.get("datavalue", {}).get("value", {}).get("id") for q in claim.get("qualifiers", {}).get("P291", [])}
+        dated.append((home in places, value))
+    if not dated:
+        return None
+    local = [v for here, v in dated if here]
+    return min(local or [v for _, v in dated], key=lambda v: v.get("time", ""))
+
+
+def release_state(value: dict | None, today: date | None = None) -> dict:
+    """Upcoming, in cinemas (first few weeks) or out, from a Wikidata time value."""
+    today = today or date.today()
+    text, year, day = _fmt_time(value)
+    if not year:
+        return {}
+    if day:
+        days = (day - today).days
+    elif value and value.get("precision") == 10:
+        month = int(value["time"][6:8])
+        days = (date(year, month, 1) - today.replace(day=1)).days
+    else:
+        days = (year - today.year) * 365
+    upcoming = days > 0
+    return {"text": text, "year": year, "date": day.isoformat() if day else "", "days": days,
+            "upcoming": upcoming, "exact": bool(day),
+            "in_cinemas": bool(day) and -watch.THEATRICAL_DAYS <= days <= 0}
+
+
 def _fmt_amount(value: dict | None, labels: dict[str, str]) -> str:
     if not value:
         return ""
@@ -354,8 +401,13 @@ def _fmt_amount(value: dict | None, labels: dict[str, str]) -> str:
         return f"{sym}{amount:,.0f}"
     if unit == "Q11573" and amount < 3:  # height in metres
         return f"{amount:.2f} m"
+    if unit == "Q11574" and amount < 600:  # a few minutes in seconds (a song) -> 3:35
+        m, sec = divmod(int(round(amount)), 60)
+        return f"{m}:{sec:02d}"
+    if unit in ("Q11574", "Q25235"):  # longer durations in seconds or hours read as minutes
+        amount, unit = amount / 60 if unit == "Q11574" else amount * 60, "Q7727"
     if unit == "Q7727":  # minutes -> 2h 46m
-        h, m = divmod(int(amount), 60)
+        h, m = divmod(int(round(amount)), 60)
         return f"{h}h {m}m" if h else f"{m} min"
     number = f"{amount:,.0f}" if amount == int(amount) else f"{amount:,.3f}".rstrip("0").rstrip(".")
     suffix = UNIT_SUFFIX.get(unit) or (labels.get(unit, "") if unit != "1" else "")
@@ -718,6 +770,25 @@ async def _lookup(client: httpx.AsyncClient, candidate: str, key: str) -> dict |
     if not page:
         _entity_cache.put(key, {})
         return None
+    # Two spellings of one name ("the bear tv series", and the web's "The Bear (TV series)" that
+    # views prefetches meanwhile) resolve to the same item: build its panel once, shared by QID.
+    qid = page["pageprops"]["wikibase_item"]
+    task = _building.get(qid)
+    if task is None or task.get_loop() is not asyncio.get_running_loop():
+        task = asyncio.ensure_future(_panel(client, page, guess))
+        _building[qid] = task
+        task.add_done_callback(lambda done: _building.pop(qid, None) if _building.get(qid) is done else None)
+    out = await asyncio.shield(task)
+    # The article's own title answers from the cache next time, whoever typed what.
+    _entity_cache.put(page["title"].lower(), out)
+    return _entity_cache.put(key, {**out, "corrected": True} if corrected else out)
+
+
+_building: dict[str, asyncio.Task] = {}
+
+
+async def _panel(client: httpx.AsyncClient, page: dict, guess: dict) -> dict:
+    """The panel for a resolved Wikipedia page (with the Wikidata item guessed from its title, if any)."""
     qid = page["pageprops"]["wikibase_item"]
     entity = guess if guess.get("id") == qid else (await _wbget(client, [qid], "claims|descriptions|labels")).get(qid, {})
     kind = _kind(entity)
@@ -731,7 +802,7 @@ async def _lookup(client: httpx.AsyncClient, candidate: str, key: str) -> dict |
         except Exception:  # noqa: BLE001 - Jolpica down just means the athlete panel
             pass
 
-    ref_props = ["P19", "P20", "P106", "P26", "P22", "P25", "P57", "P161", "P136", "P449", "P50", "P123",
+    ref_props = ["P19", "P20", "P106", "P26", "P22", "P25", "P57", "P750", "P161", "P136", "P449", "P50", "P123",
                  "P495", "P740", "P264", "P527", "P112", "P169", "P159", "P17", "P6", "P141", "P171",
                  "P27", "P175", "P31", "P54", "P102", "P39", "P413", "P69", "P641", "P800", "P108", "P36",
                  "P38", "P37", "P35", "P1995", "P780", "P2176", "P1060", "P828", "P84", "P131", "P1435",
@@ -801,6 +872,7 @@ async def _lookup(client: httpx.AsyncClient, candidate: str, key: str) -> dict |
     works_role = None
 
     subkind = ""
+    release = {}
     product = None
     game = None
     car = None
@@ -862,8 +934,12 @@ async def _lookup(client: httpx.AsyncClient, candidate: str, key: str) -> dict |
         elif occupations & WRITER:
             works_role = "author"
     elif kind == "film":
-        rel_txt, rel_year, _ = _fmt_time(_first(entity, "P577"))
-        tile("Released", str(rel_year or ""), rel_txt)
+        release = release_state(_release(entity, settings.home_country))
+        if release.get("upcoming"):
+            # Not out yet: the date is the news, so it leads in full ("18 December 2026", "In 12 days").
+            tile("Releasing", release["text"], "")
+        else:
+            tile("Released", str(release.get("year") or ""), release.get("text", ""))
         tile("Runtime", _fmt_amount(_first(entity, "P2047"), labels))
         tile("Director", names("P57", 2))
         fact("Box office", _fmt_amount(_first(entity, "P2142"), labels))
@@ -1307,6 +1383,13 @@ async def _lookup(client: httpx.AsyncClient, candidate: str, key: str) -> dict |
 
     player = _music_player(entity, kind) if kind == "music" else None
     watch = _watch_data(entity, kind, page["title"]) if kind in ("film", "tv") else None
+    if watch and kind == "film" and (release.get("upcoming") or release.get("in_cinemas")):
+        # Nothing to stream yet: say when and where it opens instead. A streaming original (distributed by
+        # the service it is listed on) opens there; anything else opens in cinemas, with booking links.
+        distributors = names("P750", 4).lower()
+        service = next((s for s in watch["services"] if s["name"].split()[0].lower() in distributors), None)
+        watch["release"] = dict(release, service=service,
+                                tickets=watch_tickets(watch["country"], page["title"]))
 
     icon, kind_label = KIND_META.get(kind, KIND_META["thing"])
     if race and race["grand_prix"]:
@@ -1343,7 +1426,7 @@ async def _lookup(client: httpx.AsyncClient, candidate: str, key: str) -> dict |
         "image_tall": height >= width * 1.1,
         # Logos (usually SVG wordmarks) are shown whole on a light card instead of cropped.
         "image_logo": ".svg" in image.split("?")[0].lower(),
-        "corrected": corrected,
+        "corrected": False,  # set by _lookup when the typed name was a misspelling
         "wiki_url": page.get("fullurl", ""),
         "tiles": shown,
         "facts": _unique_facts(facts + overflow, skip={t["label"] for t in shown})[:12],
@@ -1354,7 +1437,7 @@ async def _lookup(client: httpx.AsyncClient, candidate: str, key: str) -> dict |
         "tmdb_person": string("P4985") if works_role == "cast" and re.fullmatch(r"\d{1,9}", string("P4985")) else "",
         "coords": {"lat": coords["latitude"], "lon": coords["longitude"]} if coords else None,
     }
-    return _entity_cache.put(key, out)
+    return out
 
 
 # ---------------------------------------------------------- works (lazy)

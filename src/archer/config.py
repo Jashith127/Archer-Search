@@ -72,11 +72,17 @@ class Settings(BaseSettings):
     # Accepts a v3 key or a v4 read token. Read from TMDB_API_KEY or ARCHER_TMDB_API_KEY.
     tmdb_api_key: str = Field("", validation_alias=AliasChoices("TMDB_API_KEY", "ARCHER_TMDB_API_KEY"))
     # The AI provider. DeepSeek is recommended (cheap, cited answers); see ai_provider.PROVIDERS.
-    ai_provider: Literal["deepseek", "openai", "anthropic", "ollama", "openrouter", "custom"] = "deepseek"
+    ai_provider: Literal["deepseek", "openai", "anthropic", "gemini", "ollama", "openrouter", "custom"] = "deepseek"
     deepseek_api_key: str = Field("", validation_alias=AliasChoices("DEEPSEEK_API_KEY", "ARCHER_DEEPSEEK_API_KEY"))
     openai_api_key: str = ""
     anthropic_api_key: str = ""
     openrouter_api_key: str = ""
+    gemini_api_key: str = Field("", validation_alias=AliasChoices("GEMINI_API_KEY", "ARCHER_GEMINI_API_KEY"))
+    # How OpenAI and Claude connect: "account" uses the person's own ChatGPT plan (Sign in with
+    # ChatGPT) or Claude plan (the installed Claude Code CLI); "key" uses an API key. Empty means
+    # "key" when a key is saved and "account" otherwise, so existing key setups keep working.
+    openai_auth: Literal["", "account", "key"] = ""
+    anthropic_auth: Literal["", "account", "key"] = ""
     # Key for a custom OpenAI-compatible endpoint (optional; many local servers need none).
     ai_api_key: str = ""
     # Empty means the provider's own address and recommended model.
@@ -100,6 +106,9 @@ class Settings(BaseSettings):
     history: bool = True
     # Days of history to keep; 0 keeps everything until you clear it.
     history_days: int = Field(365, ge=0, le=3650)
+    # Learn from a browser's own history (searches made elsewhere, pages opened from them, sites you
+    # visit): "off", "auto" (the first Chromium browser found, Helium first) or a browser by name.
+    history_import: Literal["off", "auto", "helium", "chrome", "edge", "brave"] = "off"
     # Use history and site preferences to rank results, recall visited pages and suggest past searches.
     personalize: bool = True
     # How meaning is matched: a small local embedding model, a local Ollama model, or word matching only.

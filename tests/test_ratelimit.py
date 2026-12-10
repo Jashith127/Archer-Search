@@ -132,9 +132,9 @@ def client(tmp_path):
 
 def test_results_page_shows_the_rate_limit_banner(client):
     html = client.get("/search", params={"q": "why do cats knead"}).text
-    banner = re.search(r'<div class="rl-banner".*?</button>', html, re.S)[0]
+    banner = re.search(r'<div class="rl-banner".*?</button>\s*</div>', html, re.S)[0]
     assert "SearXNG is rate-limited · Searching with DuckDuckGo for now" in banner and "--rl: #3050ff" in banner
-    assert 'data-rl-key="searxng"' in banner and "data-rl-close" in banner
+    assert 'data-rl-key="searxng"' in banner and "data-rl-close" in banner and "data-rl-retry" in banner
     # SearXNG's own engines named "brave" and "google" are not the Brave or Google providers, which aren't set up.
     assert not re.search(r"Brave|Google|Startpage", banner)
     assert "Official guide" in html                                                             # DuckDuckGo's results
@@ -144,11 +144,11 @@ def test_banner_names_only_limited_providers_that_are_set_up(client, monkeypatch
     searxng.note_limit("DuckDuckGo", "CAPTCHA", "duckduckgo")
     searxng.note_limit("Brave Search", "HTTP 429", "brave")                 # left over from a key since removed
     html = client.get("/search", params={"q": "why do cats knead"}).text
-    banner = re.search(r'<div class="rl-banner".*?</button>', html, re.S)[0]
+    banner = re.search(r'<div class="rl-banner".*?</button>\s*</div>', html, re.S)[0]
     assert "SearXNG and DuckDuckGo are rate-limited" in banner and "Brave" not in banner
     monkeypatch.setattr(settings, "brave_api_key", "k")
     html = client.get("/search", params={"q": "why do cats knead"}).text
-    assert "Brave Search" in re.search(r'<div class="rl-banner".*?</button>', html, re.S)[0]   # once it has a key, it can be named
+    assert "Brave Search" in re.search(r'<div class="rl-banner".*?</button>\s*</div>', html, re.S)[0]   # once it has a key, it can be named
 
 
 def test_strips_and_ai_research_work_on_duckduckgo_alone(client, monkeypatch):

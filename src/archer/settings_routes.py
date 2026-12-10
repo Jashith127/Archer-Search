@@ -12,8 +12,8 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from archer import __version__, companion, websearch
-from archer.ai_provider import PROVIDERS, AIError, readiness, resolve
+from archer import __version__, chatgpt_auth, claude_cli, companion, websearch
+from archer.ai_provider import ACCOUNTS, PROVIDERS, AIError, readiness, resolve
 from archer.ai_routes import guard, service as ai_service, set_cookie
 from archer.config import DATA_DIR, ROOT, settings
 from archer.settings_service import SECTIONS_ORDER, SPECS, SettingsError, SettingsService, apply_runtime, check_connection
@@ -56,8 +56,13 @@ def providers():
                    "ready": search_ready, "missing": search_missing, "fallback": settings.search_fallback,
                    "suggest": websearch.suggestion_source()},
         "ai": {"id": r.provider, "label": r.info.label, "model": r.model, "ready": ai_ready, "missing": ai_missing,
-               "defaults": {name: {"model": info.model, "base": info.base, "models": list(info.models), "key": info.key}
-                            for name, info in PROVIDERS.items()}},
+               "defaults": {**{name: {"model": info.model, "base": info.base, "models": list(info.models), "key": info.key}
+                               for name, info in PROVIDERS.items()},
+                            # The same providers on the person's own plan (no key; ChatGPT's models come from the account).
+                            **{name + ":account": {"model": chatgpt_auth.default_model() if info.protocol == "chatgpt" else info.model,
+                                                   "base": "", "key": "",
+                                                   "models": [m["slug"] for m in chatgpt_auth.models()] if info.protocol == "chatgpt" else list(info.models)}
+                               for name, info in ACCOUNTS.items()}}},
     }
 
 
@@ -126,6 +131,11 @@ class Browser(Input):
     browser: Literal["helium", "chrome", "edge", "brave", "vivaldi", "opera", "firefox"]
 
 
+class Account(Input):
+    account: Literal["chatgpt", "claude"]
+    action: Literal["signin", "signout"]
+
+
 class Toggle(Input):
     enabled: bool
 
@@ -154,6 +164,23 @@ async def test_settings(request: Request, body: Test):
                                                body.provider, body.model.strip(), body.extra.strip()))
 
 
+@router.post("/api/app/engines/reset")
+async def reset_engines(request: Request):
+    """"Try again now" on the rate-limit banner: forget Archer's own cooldowns and restart a SearXNG
+    that Archer runs, which clears the engines SearXNG benched. An engine still blocking this
+    computer is benched again by the next search; only time lifts that."""
+    guard(request, ai_service(request))
+    from archer import searxng
+    searxng.reset_limits()
+    restarted = False
+    if companion.searxng_managed() and companion.searxng_running():
+        await asyncio.to_thread(companion.searxng_stop)
+        restarted = await asyncio.to_thread(companion.searxng_start)
+        if not restarted:
+            raise HTTPException(502, "SearXNG didn't come back. Start it from the tray icon.")
+    return JSONResponse({"reset": True, "restarted": restarted})
+
+
 @router.post("/api/app/onboarded")
 async def finish_setup(request: Request, body: Toggle):
     guard(request, ai_service(request))
@@ -168,9 +195,48 @@ async def finish_setup(request: Request, body: Toggle):
 async def browser_settings(request: Request, body: Browser):
     """Open a detected browser at its search-engine settings page (a fixed page, never a client URL)."""
     guard(request, ai_service(request))
-    if sys.platform != "win32" or not companion.open_search_settings(body.browser):
+    discover = sys.platform == "win32" and companion.needs_discovery(body.browser)
+    if sys.platform != "win32" or not companion.open_search_settings(body.browser, discover):
         raise HTTPException(400, "That browser isn't installed where Archer can find it. Open its settings yourself.")
-    return JSONResponse({"opened": body.browser})
+    return JSONResponse({"opened": body.browser, "discover": discover})
+
+
+@router.get("/api/app/browsers")
+async def browser_states():
+    """Each browser's setup state (read from its profile, never written), polled while the Browser
+    step is open so it turns green as soon as Archer becomes the default."""
+    states = await asyncio.to_thread(companion.browser_states) if sys.platform == "win32" else {}
+    return JSONResponse(states, headers={"Cache-Control": "no-store"})
+
+
+@router.get("/api/app/accounts")
+async def account_states(force: bool = False):
+    """Sign-in state for ChatGPT and Claude Code: emails and models, never a token."""
+    claude = await asyncio.to_thread(claude_cli.status, force)
+    return JSONResponse({"chatgpt": chatgpt_auth.status(), "claude": claude}, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/api/app/accounts")
+async def account_action(request: Request, body: Account):
+    """Start or end a sign-in. ChatGPT opens OpenAI's page in the browser and returns to a local
+    listener; Claude opens a terminal running `claude auth login`."""
+    guard(request, ai_service(request))
+    try:
+        if body.account == "chatgpt":
+            if body.action == "signin":
+                url = await asyncio.to_thread(chatgpt_auth.begin)
+                return JSONResponse({"started": True, "url": url})
+            await asyncio.to_thread(chatgpt_auth.sign_out)
+        else:
+            if body.action == "signin":
+                await asyncio.to_thread(claude_cli.sign_in)
+                return JSONResponse({"started": True})
+            await asyncio.to_thread(claude_cli.sign_out)
+    except (chatgpt_auth.AccountError, claude_cli.CLIError) as exc:
+        raise HTTPException(400, str(exc))
+    except OSError:
+        raise HTTPException(500, "Archer couldn't start the sign-in on this computer.")
+    return JSONResponse({"done": True})
 
 
 @router.post("/api/settings/autostart")

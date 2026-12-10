@@ -10,6 +10,7 @@ from archer.evidence import add, discussion_host
 from archer.sources import github, weather, wiki, watch
 from archer.imagerank import relevant_images
 from archer.evidence import public_url
+from archer.fetcher import is_video
 
 
 class Arguments(BaseModel):
@@ -214,7 +215,7 @@ class Toolbox:
             self.record("calculation", f"Monthly loan payment · {args.months} months", "", data, data["assumptions"])
         self.emit("sources", {"sources": [{**e.payload(), "text": e.text[:800]} for e in self.evidence]})
         return {"new_source_ids": [e.id for e in self.evidence[before:]], "searches_left": 3-self.searches,
-                "pages_left": 6-len(self.reads), "notice": "Tool result is in the evidence bundle; retain its limitations."}
+                "pages_left": 6-len(self.reads - getattr(self, "failed", set())), "notice": "Tool result is in the evidence bundle; retain its limitations."}
 
     def record(self, kind, title, url, data, limitation):
         # Separate structured API evidence from an excerpt for the provider homepage.
@@ -249,18 +250,27 @@ class Toolbox:
         title = next((line for line in text.splitlines() if line.strip()), url)[:120]
         add(self.evidence, title, url, text, kind="page", limitation="Extracted page text; the page may omit inaccessible content.")
 
-    async def read(self, ids, maximum=6):
+    async def read(self, ids, maximum=6, backfill=False):
+        """Read pages for the given evidence ids, in order, up to `maximum` successful reads in all.
+
+        With `backfill`, a read that fails (a dead link, or a page with no readable text) is replaced
+        once by the next candidate in `ids`, so the reading slots go to pages that have content.
+        """
         import asyncio
         import httpx
-        selected = []
-        for sid in ids:
-            item = next((e for e in self.evidence if e.id == sid), None)
-            if not item or not item.url or item.kind not in ("excerpt", "discussion") or "could not be read" in item.limitation:
-                continue
-            if item.url in self.reads or len(self.reads) >= maximum:
-                continue
-            self.reads.add(item.url)
-            selected.append(item)
+        failed = getattr(self, "failed", set())
+        self.failed = failed
+        def pick():
+            selected = []
+            for sid in ids:
+                item = next((e for e in self.evidence if e.id == sid), None)
+                if not item or not item.url or item.kind not in ("excerpt", "discussion") or "could not be read" in item.limitation:
+                    continue
+                if item.url in self.reads or len(self.reads - failed) >= maximum:
+                    continue
+                self.reads.add(item.url)
+                selected.append(item)
+            return selected
         async def one(item):
             try:
                 text = await self.reader.read(item.url)
@@ -289,11 +299,20 @@ class Toolbox:
                 item.verified = not was_discussion
                 item.limitation = ("Discussion thread read; it reports attributed opinion, "
                                    "not verified fact.") if was_discussion else \
+                    "The creator's own video description; the video itself wasn't watched." if is_video(item.url) else \
                     "Selected extracted passages; page may omit inaccessible content."
             except (ValueError, OSError, httpx.HTTPError, TimeoutError):
                 # Keep the excerpt, but mark it unverified so it cannot be the only
                 # thing standing behind a summary.
                 item.verified = False
                 item.limitation = "Page could not be read; only the search excerpt is available."
+                failed.add(item.url)
                 self.emit("notice", {"text": item.title + ": couldn't read the page; keeping its excerpt."})
-        await asyncio.gather(*(one(item) for item in selected))
+        for _ in range(2 if backfill else 1):
+            before = len(failed)
+            selected = pick()
+            if not selected:
+                break
+            await asyncio.gather(*(one(item) for item in selected))
+            if len(failed) == before:
+                break
