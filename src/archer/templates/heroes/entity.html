@@ -28,10 +28,11 @@
       {{ hero_badge(e.badge.icon, e.badge.label, flag=e.flag if show_flag else "") }}
       <h1 class="hero-title" title="{{ e.title }}">{{ e.title|display_title }}</h1>
       {% if e.description %}<p class="hero-sub">{{ e.description[:1]|upper }}{{ e.description[1:] }}</p>{% endif %}
-      {% if e.others %}
+      {% if e.others or e.song_about %}
       {# Other things this name means; each keeps the search and pins the panel to that article. #}
       <nav class="hero-meanings" aria-label="Other meanings">
         <span class="hero-meanings-label">Other meanings</span>
+        {% if e.song_about %}<a class="meaning-chip" href="/search?q={{ v.q|qs }}&amp;about={{ e.song_about|qs }}">Song</a>{% endif %}
         {% for o in e.others %}<a class="meaning-chip" href="/search?q={{ v.q|qs }}&about={{ o.title|qs }}"{% if o.desc %} title="{{ o.desc }}"{% endif %}>{{ o.title }}{% if o.desc %}<small>{{ o.desc|truncate(34, True, "…") }}</small>{% endif %}</a>{% endfor %}
       </nav>
       {% endif %}

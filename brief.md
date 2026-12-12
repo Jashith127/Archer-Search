@@ -1,46 +1,66 @@
-# Brief: polish Archer to daily-driver quality
+# Brief: the companion as a real Windows app
 
-Personal tool, but held to the standard of any shipped product. It will be the default search engine.
+Source of truth for this task. The final gate ticks every line below against the running build.
+
+## Problem
+
+`window.open_app` opened `/app` as `<browser> --app=<url>` in the user's own browser profile, so
+the window belonged to Helium or Edge: their taskbar group and icon, their shortcuts, menus and
+extensions. An earlier attempt (DeepSeek) added `window/src/Window.cs`, a frameless WebView2 host
+that the pages draw controls for. It ran, but: resizing only through 5 px page strips, the whole
+page scrolled under a full-height scrollbar, pinning launched the exe with no arguments (a usage
+dialog), Quit left an orphaned window on a dead page, a server restart showed WebView2's error
+page, nothing built or shipped the exe, and debug probes and screenshots were left in `window/`.
+
+## Decisions (made by the user)
+
+- Shell: native WebView2 host (`ArcherWindow.exe`), built with Windows' own `csc`, as the installer is.
+- Scope: the window plus app behaviours in the pages; no redesign of the panes.
 
 ## Requirements
-- R1 Movie and other entity panels appear for sequel queries ("dune 3"). DONE: wiki._norm_tokens folds 3 / three / III.
-- R2 Results page polish: no dead gap above the first result; the right column at 1440 is used or the layout is balanced when there is no panel; duplicate results collapsed; result meta line (engines) quieter and not monospace.
-- R3 Knowledge panels: replace tiny all-caps tracked labels with sentence-case labels at a readable size; keep the card system's forms.
-- R4 Setup and companion app: same label treatment; replace the icon-topped card row on the welcome screen; tighten the Browser step.
-- R5 Default search engine, guided 2-click: rely on the browser's own OpenSearch auto-discovery. Archer opens the exact settings page, the user clicks Activate and Make default, no pasting. The setup screen shows live whether it worked. Manual paste stays as a fallback.
-- R6 Existing tests pass (`uv run python -m pytest -q`).
-- R7 Look-and-fix loop: screenshots at 1440 / 768 / 390 of every changed surface, critique, fix.
-- R8 At the end, copy every changed file into the installed Archer (AppData\Local\Programs\Archer) and restart it (user approved: "patch with all edits later").
+
+- R1 Own taskbar entry and icon: AppUserModelID `Archer.Companion`, Archer's icon, the page title in
+  Alt-Tab, and pinning works (a pinned button relaunches through `archerw.exe`).
+- R2 Single instance per Archer address: tray, Start menu, `archer`, `archer --open` and setup focus
+  the open window (restoring it if minimised) and move it to the requested pane.
+- R3 Remembers size, place and maximised state in `data/window.json`; a place that is now off
+  screen comes back centred. Nothing in the registry.
+- R4 Works with Helium closed or no Chromium browser at all: only the WebView2 runtime is needed.
+  Fallbacks: Chromium `--app` with a throwaway profile, then the default browser.
+- R5 App behaviours: no browser context menu (fields keep cut/copy/paste), no browser shortcuts or
+  zoom, labels not selectable (fields, code and values are), external links and the search box open
+  in the default browser, the pane scrolls under a fixed title bar instead of the page scrolling.
+- R6 A native-feeling frame: Windows' own resize borders and corner, drag, double-click to maximise,
+  right-click system menu, Aero Snap, rounded corners and shadow; caption buttons in Windows' size
+  and place, dimmed when the window is inactive.
+- R7 Lifecycle: Quit from the tray closes the window; a restart or a server that is down shows the
+  splash mark and reconnects by itself, never WebView2's error page.
+- R8 Startup speed path kept: the window opens on `static/splash.html` before the app imports.
+- R9 Shipped: `scripts/install.ps1` builds it, `ArcherSetup.exe` carries it into `bin/`, the
+  installer and uninstaller stop it like the rest of Archer.
 
 ## Constraints
-- Keep the existing dark theme, brand mark and palette tokens (restyle, not rebrand).
-- Rules in CLAUDE.md: strict CSP (no inline scripts), DOM-only JS, 127.0.0.1 binding, no paid AI on GET.
-- Avoid burst live searches; prefer the fixture servers (:4754 heroes, :4790 companion).
-- No em dashes in user-facing copy.
 
-## Assumptions
-- [assumed] "Polish" means visual and interaction quality, not new features, except R5.
+- C1 Server stays on 127.0.0.1 behind `TrustedHostMiddleware`; only Archer's origin loads in the window.
+- C2 Strict CSP kept: no inline scripts in Archer's pages (host-injected scripts are not page scripts).
+- C3 No new Python dependency. C# 5 only (the .NET Framework compiler).
+- C4 Tests use temporary paths; `uv run pytest` passes.
+- C5 `CLAUDE.md` and `concept-note.md` record the decision.
+- C6 No em dashes in prose written for this task.
 
-## AI accounts (2026-12-06)
-- R9 ChatGPT: the OpenAI provider's first option is "Sign in with ChatGPT" (OpenAI's open-source token-sharing flow: dynamic client, PKCE, 127.0.0.1 loopback, Responses API with store:false stream:true). Tokens stay in data/, never sent to the page.
-- R10 Claude: the Claude provider's first option is "Use your Claude plan" through the installed, unmodified `claude` CLI (`claude -p`), with sign-in via `claude auth login`. API-key env vars are stripped so it bills the plan.
-- R11 Each of the two shows "or use an API key instead" as a quieter secondary choice; existing key users keep working (auth auto = key when a key is saved).
-- R12 Gemini provider (Google AI Studio key, OpenAI-compatible endpoint, free tier), card + key field + models.
-- R13 Planning (tool calls) and streamed answers work through all three new routes; errors are worded for the person.
-- R14 Status is live in the companion app and setup wizard (signed in as, plan granted, CLI missing / signed out), with sign in / sign out.
-- R15 Tests cover resolve/readiness, the Responses and CLI stream parsers, Gemini settings, and the UI renders.
-- R16 Checked in the browser at 1440/768/390, then patched into the installed Archer.
+## Done when (checked by running it)
 
-## AI Mode and panel polish (separate session, 2026-12-06)
-Another session owns AI accounts (R9-R16): this one leaves ai_provider.py, chatgpt_auth.py, claude_cli.py, companion*, settings*, config.py alone.
-- A1 Answers know today's date: no "2026 flagship" for a 2025 phone; say when a newer successor or later season exists in the evidence; state how old time-sensitive evidence is.
-- A2 Home market first: country and currency always reach the model; prices and availability for the home country when the evidence has them, otherwise say the local price wasn't found.
-- A3 Summary answers plainly when verified sources back it (no "According to the reviews retrieved"), at most ~45 words.
-- A4 No padding: a callout or limitation never repeats the summary; a limitation only when it changes the decision, one sentence, never a list of unread sources.
-- A5 Stronger sources first: reputable outlets and official pages rank above SEO blogs for reading and citing; recent pages win on time-sensitive questions.
-- A6 House style in answers: plain punctuation (no em dashes), sentence-case headings, concrete figures, no hype words.
-- A7 Source list: drop the boilerplate "page may omit inaccessible content" line under every source.
-- F1 Upcoming film: "Releasing" with the date and how far away (not "Released"); dates prefer the home country's release.
-- F2 Upcoming or in-cinema film: "Where to watch" becomes a tickets panel (home-country booking sites plus showtimes); a streaming-original shows "Coming to <service>"; nothing pretends it can be streamed yet.
-- P1 Polish pass over the hero gallery (:4754) at 1440/768/390; fix what reads broken or unfinished.
-- P2 Tests pass; answer cache version bumped so old answers don't replay.
+- D1 Taskbar screenshot: Archer's own button, not grouped with a browser.
+- D2 Second launch: one window, focused, on the requested pane.
+- D3 Resize, move, close, relaunch: same size and place; maximised comes back maximised.
+- D4 Resize from left, right, bottom and top edges and corners; double-click the header maximises.
+- D5 Kill the server: splash shows; start it again: the page comes back. Tray Quit closes the window.
+- D6 `--browser-window` path still opens a window.
+- D7 Screenshots at 1440, 1024 and minimum size look right.
+
+## Personal search improvements
+- Measure time to useful results against the one-second p95 target.
+- Keep search fallback free, honor throttling and keep suggestions separate.
+- Select existing sport and music cards for the intended entity and preserve explicit alternatives.
+- Preserve local personalization and prioritize the intended website.
+- Provide formatted practical answers and evidence-based comparisons while preserving Archer's visual language.

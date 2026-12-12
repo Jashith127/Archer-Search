@@ -4,12 +4,69 @@
 
 // A knowledge panel that arrived after the results (templates/search_late.html) moves into the
 // place the results left for it, before any other code here looks at the page.
+const resultArea = document.querySelector(".results");
+const keepResultsInPlace = window.scrollY > 0 || resultArea?.matches(":hover, :focus-within");
 for (const late of document.querySelectorAll("[data-late]")) {
   const slot = document.querySelector(`[data-late-slot="${late.dataset.late}"]`);
-  if (slot) slot.replaceWith(...late.childNodes);
+  if (late.dataset.late === "hero" && keepResultsInPlace) {
+    slot?.remove();
+    document.querySelector("[data-late-rest]")?.replaceWith(...late.childNodes);
+  } else if (slot) {
+    if (late.dataset.late === "hero") late.firstElementChild?.classList.add("late-arrival");
+    slot.replaceWith(...late.childNodes);
+  }
   late.remove();
 }
 document.querySelectorAll("[data-late-slot]").forEach(slot => slot.remove());  // nothing came for these
+document.querySelector("[data-late-rest]")?.remove();
+
+// Cast and filmography grids are long, so they follow the first three web results.
+const webResults = document.querySelectorAll(".results > .result");
+if (webResults.length) {
+  const grids = document.querySelectorAll("main > section.screen");
+  if (webResults[3]) webResults[3].before(...grids);
+  else webResults[webResults.length - 1].after(...grids);
+}
+
+// A tall information card opens compact so the web links are on the first screen (the height
+// limit is in archer.css). Its button shows only while something is actually cut off.
+for (const card of document.querySelectorAll("main > :is(.hero-entity, .hero-product, .hero-aimodel)")) {
+  const toggle = document.createElement("button");
+  toggle.type = "button";
+  toggle.className = "card-toggle";
+  toggle.hidden = true;
+  toggle.setAttribute("aria-expanded", "false");
+  card.after(toggle);
+  const open = state => {
+    card.classList.toggle("is-open", state);
+    toggle.setAttribute("aria-expanded", String(state));
+    update();
+  };
+  const update = () => {
+    const opened = card.classList.contains("is-open");
+    const clipped = !opened && card.scrollHeight > card.clientHeight + 1;
+    card.classList.toggle("is-clipped", clipped);
+    toggle.hidden = !clipped && !opened;
+    toggle.textContent = opened ? "Show less" : "Show full card";
+  };
+  toggle.addEventListener("click", () => {
+    const closing = card.classList.contains("is-open");
+    open(!closing);
+    if (closing) card.scrollIntoView({ block: "nearest" });
+  });
+  // Tabbing into the hidden part opens the card, so focus is never somewhere invisible.
+  card.addEventListener("focusin", event => {
+    if (card.classList.contains("is-clipped")
+        && event.target.getBoundingClientRect().bottom > card.getBoundingClientRect().bottom) open(true);
+  });
+  // Lazy modules grow the card after load; its own box stops changing once it hits the limit.
+  let queued = 0;
+  const later = () => { queued ||= requestAnimationFrame(() => { queued = 0; update(); }); };
+  new MutationObserver(later).observe(card, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden"] });
+  new ResizeObserver(later).observe(card);
+  card.addEventListener("load", later, true);
+  update();
+}
 
 // AI uses the existing search page; only an authorized POST can begin generation.
 // One panel serves both levels: Balanced renders a single answer card in the results column,
@@ -115,30 +172,13 @@ document.addEventListener("DOMContentLoaded", () => {
   const safeLink = (url, text) => isHttp(url) ? el("a", { href: url, text, target: "_blank", rel: "noopener noreferrer" }) : el("span", { text });
   const hostOf = url => { try { return new URL(url).hostname; } catch { return ""; } };
 
-  // Same letter badge + favicon as the web results (macros.html site_badge, app.py _site_name/_hue).
-  const crc32 = text => {
-    let crc = ~0;
-    for (const byte of new TextEncoder().encode(text)) {
-      crc ^= byte;
-      for (let k = 0; k < 8; k++) crc = crc & 1 ? (crc >>> 1) ^ 0xEDB88320 : crc >>> 1;
-    }
-    return ~crc >>> 0;
-  };
   const SECOND_LEVEL = new Set(["co", "com", "org", "net", "ac", "gov", "edu", "nic", "gen", "ne", "or"]);
   const siteName = host => {
     const parts = host.split(".");
     const name = parts.length >= 3 && SECOND_LEVEL.has(parts.at(-2)) ? parts.at(-3) : parts.length >= 2 ? parts.at(-2) : host;
     return name.slice(0, 1).toUpperCase() + name.slice(1);
   };
-  const siteBadge = host => {
-    const name = siteName(host);
-    const badge = el("span", { class: "badge" }, (name[0] || "?").toUpperCase());
-    badge.style.setProperty("--h", crc32(name) % 360);
-    const icon = el("img", { class: "badge-icon", src: "/api/favicon/" + host, alt: "", loading: "lazy" });
-    badge.append(icon);
-    wireFavicon(icon);
-    return badge;
-  };
+  const siteBadge = (host, subject) => hostBadge(host, subject || siteName(host));
 
   const mode = value => modes.forEach(b => {
     const active = b.dataset.aiMode === value;
@@ -253,7 +293,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const check = el("input", { type: "checkbox", value: source.id, "aria-label": "Select " + source.title + " for comparison" });
       check.checked = selected.has(source.id);
       const site = host
-        ? el("span", { class: "ai-source-site" }, siteBadge(host), host.replace(/^www\./, ""))
+        ? el("span", { class: "ai-source-site" }, siteBadge(host, source.title), host.replace(/^www\./, ""))
         : el("span", { class: "ai-source-site" }, el("span", { class: "badge ai-badge-archer" }, archerMark()), "Archer " + source.kind);
       if (source.published) site.append(el("span", { class: "ai-source-date", text: source.published.slice(0, 10) }));
       site.append(el("span", { class: "ai-source-id", text: source.id }));
@@ -267,7 +307,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const thumb = img(source.thumbnail, "");
       if (thumb) row.append(el("span", { class: "ai-source-thumb" }, thumb));
       sources.append(row);
-      if (host && peek.children.length < 4) peek.append(siteBadge(host));
+      if (host && peek.children.length < 4) peek.append(siteBadge(host, source.title));
     }
     find("[data-ai-source-count]").textContent = String(items.length);
     find("[data-ai-top-count]").textContent = String(items.length);
@@ -289,12 +329,14 @@ document.addEventListener("DOMContentLoaded", () => {
   };
 
   // ------------------------------------------------------------ answer rendering
-  // **bold** for defined terms, ==highlight== for the phrase the model thinks should catch the eye.
+  // **bold** for defined terms, ==highlight== for the phrase the model thinks should catch the eye,
+  // and *italics*, which models write around titles whatever they are told.
   const formatted = text => {
     const fragment = document.createDocumentFragment();
-    for (const part of text.split(/(\*\*[^*]+\*\*|==[^=\n]+==)/g)) {
+    for (const part of text.split(/(\*\*[^*]+\*\*|==[^=\n]+==|(?<![\w*])\*(?![\s*])[^*\n]*[^\s*]\*(?![\w*]))/g)) {
       if (part.length > 4 && part.startsWith("**") && part.endsWith("**")) fragment.append(el("strong", { text: part.slice(2, -2) }));
       else if (part.length > 4 && part.startsWith("==") && part.endsWith("==")) fragment.append(el("mark", { class: "ai-mark", text: part.slice(2, -2) }));
+      else if (part.length > 2 && /^\*[^\s*]([^*\n]*[^\s*])?\*$/.test(part)) fragment.append(el("em", { text: part.slice(1, -1) }));
       else fragment.append(document.createTextNode(part));
     }
     return fragment;
@@ -387,6 +429,7 @@ document.addEventListener("DOMContentLoaded", () => {
       table.append(body);
       section.append(el("div", { class: "ai-table-scroll", tabindex: "0", role: "region", "aria-label": block.heading || "Comparison" }, table));
     } else if (block.kind === "list" || block.kind === "steps") {
+      if (block.kind === "steps" && block.items.length <= 3) section.classList.add("ai-steps-preview");
       section.append(el(block.kind === "steps" ? "ol" : "ul", {}, ...block.items.map(item => el("li", {}, formatted(item.text), citations(item.citations)))));
     } else {
       section.append(el("p", {}, formatted(block.text), citations(block.citations)));
@@ -1002,8 +1045,25 @@ function icon(name) {
   return svg;
 }
 
-// ------------------------------------------- favicons over letter badges
-// Shown on a light chip once loaded (many favicons are dark-on-transparent); on a miss the letter stays.
+function subjectHash(text) {
+  let crc = ~0;
+  for (const byte of new TextEncoder().encode(text)) {
+    crc ^= byte;
+    for (let k = 0; k < 8; k++) crc = crc & 1 ? (crc >>> 1) ^ 0xEDB88320 : crc >>> 1;
+  }
+  return ~crc >>> 0;
+}
+
+function subjectIcon(subject) {
+  const hash = subjectHash(subject);
+  const bits = hash | 0x0420;
+  const pixels = Array.from({ length: 16 }, (_, bit) => el("i", { class: bits & (1 << bit) ? "is-lit" : null }));
+  const mark = el("span", { class: "subject-icon", "aria-hidden": "true" }, ...pixels);
+  mark.style.setProperty("--h", String(hash % 360));
+  return mark;
+}
+
+// A real favicon sits on a light chip when available. A subject mark fills the same space on a miss.
 function wireFavicon(imgEl) {
   const badge = imgEl.parentElement;
   const ok = () => { if (imgEl.naturalWidth > 1) badge.classList.add("has-icon"); else imgEl.remove(); };
@@ -1055,28 +1115,6 @@ async function historyPost(url, body) {
     body: JSON.stringify(body) });
   if (!response.ok) throw new Error((await response.json().catch(() => ({}))).detail || "Archer couldn't update your history.");
   return response.json();
-}
-
-// Opened results are remembered with the search they came from (keepalive outlives the navigation).
-const historyMain = $("main[data-history]");
-if (historyMain) {
-  const searchId = Number(historyMain.dataset.history);
-  const sent = new Set();
-  const remember = (e) => {
-    if (e.type === "auxclick" && e.button !== 1) return;
-    const link = e.target.closest("a[href]");
-    const item = link?.closest("[data-result], .discussion, [data-recall], .news-item");
-    if (!item || !isHttp(link.href) || sent.has(link.href)) return;
-    sent.add(link.href);
-    const all = $$("[data-result], .news-item", historyMain);
-    const title = $(".result-title, .discussion-title, .recall-title", item)?.textContent || link.textContent;
-    const snippet = $(".result-snippet, .discussion-snippet", item)?.textContent || "";
-    fetch("/api/history/click", { method: "POST", keepalive: true, headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ search: searchId || null, url: link.href.slice(0, 2000), title: title.trim().slice(0, 300),
-        snippet: snippet.trim().slice(0, 500), position: Math.max(0, all.indexOf(item)) }) }).catch(() => {});
-  };
-  historyMain.addEventListener("click", remember);
-  historyMain.addEventListener("auxclick", remember);
 }
 
 // Raise, lower or block a site from a result's menu; the page reloads with the new ranking.
@@ -1529,18 +1567,13 @@ for (const section of $$("[data-lazy]")) {
 // ---------------------------------------------------- product panel
 // Gallery, tabs and "show all"; then /api/product adds listings and reviews from a price search and a
 // review search, and the image search adds pictures. Server markup is kept when nothing new arrives.
-function hostBadge(host) {
+function hostBadge(host, subject = "") {
   const parts = host.split(".");
   const second = new Set(["co", "com", "org", "net", "ac", "gov", "edu", "nic", "gen", "ne", "or"]);
   const raw = parts.length >= 3 && second.has(parts.at(-2)) ? parts.at(-3) : parts.length >= 2 ? parts.at(-2) : host;
-  const name = raw.charAt(0).toUpperCase() + raw.slice(1);
-  let crc = ~0;
-  for (const byte of new TextEncoder().encode(name)) {
-    crc ^= byte;
-    for (let k = 0; k < 8; k++) crc = crc & 1 ? (crc >>> 1) ^ 0xEDB88320 : crc >>> 1;
-  }
-  const badge = el("span", { class: "badge" }, (name[0] || "?").toUpperCase());
-  badge.style.setProperty("--h", String((~crc >>> 0) % 360));
+  const name = subject || raw.charAt(0).toUpperCase() + raw.slice(1);
+  const badge = el("span", { class: "badge", "aria-hidden": "true" }, subjectIcon(name));
+  badge.style.setProperty("--h", String(subjectHash(name) % 360));
   const fav = el("img", { class: "badge-icon", src: "/api/favicon/" + host, alt: "", loading: "lazy" });
   badge.append(fav);
   wireFavicon(fav);
@@ -2839,12 +2872,13 @@ function f1sTile(cls, iconName, text, ...kids) {
 function seriesPanel(panel) {
   const box = $("[data-f1s]", panel);
   getJSON("/api/f1/season").then((d) => {
-    if (!box || !d?.drivers?.length) return;
+    if (!box || !d) return;
     const tiles = [];
-    const progress = `${d.season} · ${d.run} of ${d.rounds} rounds run`;
-    const scroller = el("div", { class: "f1s-scroll", tabindex: "0", role: "region", "aria-label": "All drivers" },
-      el("div", { class: "f1s-scroll-in" }, f1sTable("Drivers", "trophy", d.drivers, { driver: true })));
-    tiles.push(f1sTile("f1s-drivers", "trophy", `Drivers' championship · ${d.season} · ${d.drivers.length} drivers`, f1sLead(d), scroller));
+    if (d.drivers?.length) {
+      const scroller = el("div", { class: "f1s-scroll", tabindex: "0", role: "region", "aria-label": "All drivers" },
+        el("div", { class: "f1s-scroll-in" }, f1sTable("Drivers", "trophy", d.drivers, { driver: true })));
+      tiles.push(f1sTile("f1s-drivers", "trophy", "Drivers' championship", f1sLead(d), scroller));
+    }
 
     if (d.next?.name) {
       const n = d.next;
@@ -2858,22 +2892,24 @@ function seriesPanel(panel) {
         f1Countdown(n.start), map, rail, n.sprint ? el("span", { class: "f1-sprint" }, icon("bolt"), "Sprint weekend") : null));
     }
 
-    tiles.push(f1sTile("f1s-teams", "award", "Constructors' championship", f1sTable("Constructors", "award", d.constructors, { driver: false })));
+    if (d.constructors?.length)
+      tiles.push(f1sTile("f1s-teams", "award", "Constructors' championship", f1sTable("Constructors", "award", d.constructors, { driver: false })));
 
-    if (d.last?.podium?.length) {
+    if (d.last?.name) {
       const l = d.last;
       const stats = f1Stats(l.report);
       tiles.push(f1sTile("f1s-last", "flag", `Last race · round ${l.round}`,
         el("h3", { class: "f1-race-name f1-race-name--sm" }, el("a", { href: searchHref(l.name), text: l.name })),
-        f1Steps(l.podium), stats));
+        l.podium.length ? f1Steps(l.podium) : el("p", { class: "f1-note", text: "Podium unavailable" }), stats));
     }
     const strip = f1Calendar(d.calendar, d.run + 1);
-    if (strip) tiles.push(f1sTile("f1s-season", "calendar", progress, strip));
+    if (strip) tiles.push(f1sTile("f1s-season", "calendar", `${d.season} · ${d.run} of ${d.rounds} rounds run`, strip));
+    if (!tiles.length) return;
 
     box.replaceChildren(...tiles);
     box.hidden = false;
     panel.classList.add("has-series");
-    const lead = d.drivers[0]?.color;
+    const lead = d.drivers?.[0]?.color;
     if (lead) panel.style.setProperty("--team", lead);
   });
 }
@@ -2896,9 +2932,9 @@ function spLabel(card, text) {
   if (hook && text) hook.textContent = text;
 }
 
-// A crest, or its first letters on a tile when there is none or it won't load, so a grid never loses a cell.
+// A crest, or the team's dot mark on a tile when there is none or it won't load, so a grid never loses a cell.
 function spCrest(src, alt, cls = "sp-mini-crest") {
-  const blank = () => el("span", { class: cls + " is-blank", text: (alt || "?").slice(0, 3).toUpperCase(), "aria-hidden": "true" });
+  const blank = () => el("span", { class: cls + " is-blank", "aria-hidden": "true" }, subjectIcon(alt || "team"));
   if (!isHttp(src)) return blank();
   const pic = el("img", { src, alt: alt || "", class: cls, loading: "lazy", decoding: "async", referrerpolicy: "no-referrer" });
   pic.addEventListener("error", () => pic.replaceWith(blank()));
@@ -3243,7 +3279,7 @@ const VAL_ROLES = { duelist: "Duelist", initiator: "Initiator", controller: "Con
 function valAgent(a, size = "") {
   const pic = img(a.icon, a.name);
   const box = el("span", { class: `val-agent is-${a.role}${size ? " is-" + size : ""}`, title: `${a.name} · ${VAL_ROLES[a.role] || ""}` });
-  if (pic) box.append(pic); else box.textContent = a.name.slice(0, 2);
+  box.append(pic || subjectIcon(a.name));
   return box;
 }
 
@@ -3397,7 +3433,7 @@ function valTeam(panel, d) {
     else {
       const five = el("ol", { class: "val-five" }, ...d.players.map((p) => {
         const pic = img(p.photo, p.alias);
-        const face = el("span", { class: "val-face" }, pic || el("span", { class: "val-face-initial", text: p.alias.slice(0, 1).toUpperCase() }));
+        const face = el("span", { class: "val-face" }, subjectIcon(p.alias), pic);
         const flag = img(p.flag, "");
         if (flag) flag.className = "val-flag";
         return el("li", { class: "val-player" + (p.role ? " is-" + p.role.toLowerCase().replace(/\W+/g, "-") : "") },
@@ -3536,14 +3572,14 @@ function vctChampionsTrophy() {
 
 const VCT_STATUS = { ongoing: "Live", upcoming: "Upcoming", completed: "Completed" };
 
-// A team's mark: its logo; if that won't load (or there is none), its flag; failing that, its initials
+// A team's mark: its logo, its flag, or a subject mark
 // with the country beside the name doing the rest.
 function vctTeamMark(team, cls) {
-  const initials = () => el("span", { class: cls + " is-blank", text: (team.name || team.team || "?").slice(0, 3).toUpperCase(), "aria-hidden": "true" });
+  const fallback = () => el("span", { class: cls + " is-blank", "aria-hidden": "true" }, subjectIcon(team.name || team.team || "Team"));
   const flag = () => {
-    if (!isHttp(team.flag)) return initials();
+    if (!isHttp(team.flag)) return fallback();
     const f = el("img", { src: team.flag, alt: "", class: cls + " is-flag", referrerpolicy: "no-referrer" });
-    f.addEventListener("error", () => f.replaceWith(initials()));
+    f.addEventListener("error", () => f.replaceWith(fallback()));
     return f;
   };
   if (!isHttp(team.logo)) return flag();
@@ -3979,7 +4015,6 @@ for (const section of $$("[data-works-qid]")) {
 
 // ---------------------------------- screen sections: filmography + cast
 // Both grids show one row, however many columns fit, until "Show all" opens the rest.
-const initials = (name) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
 const searchHref = (q) => `/search?q=${encodeURIComponent(q)}`;
 
 function clampGrid(section, grid, rows = 1) {
@@ -4012,7 +4047,7 @@ function clampGrid(section, grid, rows = 1) {
 }
 
 function personCard(p, sub) {
-  const photo = el("span", { class: "person-photo" }, el("span", { class: "person-initials", text: initials(p.name) }));
+  const photo = el("span", { class: "person-photo" }, subjectIcon(p.name));
   const pic = img(p.photo, "");
   if (pic) { photo.append(pic); pic.addEventListener("load", () => photo.classList.add("has-photo")); focusCrop(pic, { faces: true }); }
   return el("a", { class: "person-card", href: searchHref(p.q || p.name), title: p.name },
@@ -4032,13 +4067,13 @@ for (const section of $$("[data-cast-qid]")) {
       if (!$("a.person-card", grid)) return section.remove();
       for (const photo of $$(".person-photo.skeleton", grid)) {
         photo.classList.remove("skeleton");
-        photo.append(el("span", { class: "person-initials", text: initials(photo.nextElementSibling?.textContent || "") }));
+        photo.append(subjectIcon(photo.nextElementSibling?.textContent || ""));
       }
       return clampGrid(section, grid);
     }
     if (crew.length) {
       crewRow.replaceChildren(...crew.map((c) => {
-        const face = el("span", { class: "crew-photo" }, el("span", { class: "person-initials", text: initials(c.name) }));
+        const face = el("span", { class: "crew-photo" }, subjectIcon(c.name));
         const pic = img(c.photo, "");
         if (pic) { face.append(pic); focusCrop(pic, { faces: true }); }
         return el("a", { class: "crew-chip", href: searchHref(c.q || c.name) }, face,
@@ -4586,6 +4621,7 @@ for (const panel of $$("[data-lyrics-title]")) {
       status.replaceWith(el("div", { class: "music-lyrics-text", text: data.text }));
       if (isHttp(data.url)) {
         source.href = data.url;
+        source.hidden = false;
         source.firstChild.textContent = "Lyrics from LRCLIB ";
       }
     });
@@ -4609,7 +4645,9 @@ for (const panel of $$("[data-watch-tmdb]")) {
       groups.replaceChildren(...data.groups.map((g) => el("div", { class: "watch-group" + (g.free ? " is-free" : "") },
         el("p", { class: "watch-group-label", text: g.label }),
         el("div", { class: "watch-logos" }, ...g.providers.map((p) => {
-          const logo = isHttp(p.logo) ? el("img", { src: p.logo, alt: "", loading: "lazy", referrerpolicy: "no-referrer" }) : el("span", { class: "watch-provider-fallback", text: p.name.slice(0, 1) });
+          const fallback = () => el("span", { class: "watch-provider-fallback" }, subjectIcon(p.name));
+          const logo = isHttp(p.logo) ? el("img", { src: p.logo, alt: "", loading: "lazy", referrerpolicy: "no-referrer" }) : fallback();
+          if (logo.tagName === "IMG") logo.addEventListener("error", () => logo.replaceWith(fallback()));
           return el(link ? "a" : "span", { class: "watch-provider", href: link, title: p.name }, logo, el("span", { text: p.name }), link ? el("span", { class: "watch-provider-arrow", text: "↗" }) : null);
         })))));
     });

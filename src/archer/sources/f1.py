@@ -279,13 +279,43 @@ _TEAM_ALIASES = {"rb": [["racing", "bulls"], ["vcarb"], ["visa", "cash", "app"]]
                  "red_bull": [["red", "bull"]], "aston_martin": [["aston", "martin"]]}
 
 
-async def title_for_query(client: httpx.AsyncClient, text: str) -> str:
+def event_phrase(text: str) -> str:
+    """Expand a bare event search. Exact calendar or result evidence still has to match it."""
+    match = re.fullmatch(r"((?:[\w'-]+\s+){1,4})(?:gp|grand prix)", text.strip(), re.I)
+    return f"{match[1].strip().title()} Grand Prix" if match else ""
+
+
+def official_driver_matches(text: str, url: str) -> bool:
+    parts = urlsplit(url)
+    if parts.hostname not in ("formula1.com", "www.formula1.com") or "/drivers/" not in parts.path:
+        return False
+    words = _fold(text)
+    slug = _fold(parts.path.rstrip("/").rsplit("/", 1)[-1])
+    return len(words) >= 2 and slug in (words, words[-2:])
+
+
+async def title_for_query(client: httpx.AsyncClient, text: str, official_urls: tuple[str, ...] = ()) -> str:
     """The article for a current team or driver a search names in its own words: "mercedes petronas amg
     f1 team" is Mercedes-Benz in Formula One, "hamilton f1" is Lewis Hamilton. Needs an F1 cue word, and
     a team name (all of its words) or one driver's family name; uses the cached standings only."""
     words = _fold(text)
-    if not (set(words) & _CUES) or len(words) < 2:
+    if is_series(text):
+        return "Formula One"
+    if len(words) < 2 or {"game", "film", "movie", "circuit", "car"} & set(words) or any(
+            re.fullmatch(r"[a-z]{1,4}\d{1,3}[a-z]?", w) and w != "f1" for w in words):
         return ""
+    if event := event_phrase(text):
+        rounds = await _soft(_schedule(client), [])
+        return next((r["name"] for r in rounds if same_race(event, r["name"])), "")
+    if not (set(words) & _CUES):
+        ident = _by_name(text)
+        official_driver = any(official_driver_matches(text, url) for url in official_urls)
+        if not ident and official_driver:
+            await _soft(_standings(client, "driver"), [])
+            ident = _by_name(text)
+        if ident:
+            return next((title for title, hit in _LOOKUP.items() if hit == ("driver", ident)), text)
+        return text if official_driver else ""
     try:
         drivers, teams = await asyncio.gather(_standings(client, "driver"), _standings(client, "constructor"))
     except (httpx.HTTPError, ValueError, KeyError, TypeError, IndexError):
@@ -663,7 +693,7 @@ async def next_race(client: httpx.AsyncClient) -> dict:
     return {**_race_card(upcoming), "calendar": _calendar(rounds), "rounds": len(rounds)}
 
 
-def _same_race(title: str, name: str) -> bool:
+def same_race(title: str, name: str) -> bool:
     """ "Monaco Grand Prix" matches itself, and so does "2026 Monaco Grand Prix" (the season's article)."""
     t = title.strip().casefold()
     if t[:4].isdigit():
@@ -675,7 +705,7 @@ async def grand_prix(client: httpx.AsyncClient, title: str) -> dict:
     """A Grand Prix panel's live half: this season's round, the circuit's outline and its recent winners."""
     try:
         rounds = await _schedule(client)
-        race = next((r for r in rounds if _same_race(title, r["name"])), None)
+        race = next((r for r in rounds if same_race(title, r["name"])), None)
         if not race:
             return {}
         card = _race_card(race)
@@ -702,7 +732,7 @@ async def season(client: httpx.AsyncClient) -> dict:
         drivers, teams, rounds = await asyncio.gather(_soft(_standings(client, "driver"), []),
                                                       _soft(_standings(client, "constructor"), []),
                                                       _soft(_schedule(client), []))
-        if not rounds and not drivers:
+        if not (rounds or drivers or teams):
             return {}
         top = float(drivers[0].get("points") or 0) if drivers else 0
         out_drivers = []
@@ -726,7 +756,8 @@ async def season(client: httpx.AsyncClient) -> dict:
         if run:
             podium = await _soft(_podium(client, run[-1]["round"]), [])
             card = _race_card(run[-1])
-            last = {**card, "podium": podium, "report": _report(podium, (card.get("map") or {}).get("length"))} if podium else {}
+            last = {**card, "podium": podium,
+                    "report": _report(podium, (card.get("map") or {}).get("length")) if podium else {}}
         return {"season": rounds[0]["season"] if rounds else "", "rounds": len(rounds), "run": len(run),
                 "drivers": out_drivers, "constructors": out_teams, "calendar": _calendar(rounds),
                 "next": _race_card(upcoming) if upcoming else {}, "last": last}

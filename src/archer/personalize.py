@@ -38,8 +38,9 @@ import numpy as np
 
 from archer.config import settings
 from archer.embed import LEXICAL, Embeddings, embeddings as default_embeddings, words
+from archer.evidence import public_url
 from archer.history import History, host_of, norm
-from archer.quality import signals, site_label
+from archer.quality import signals, site_label, topical_fit
 
 # Similarity above which two searches count as "about the same thing". Every model spreads its
 # scores differently (one puts unrelated text near 0, another near 0.4), so each is calibrated on
@@ -513,6 +514,32 @@ class Personalizer:
         return np.stack(out) if out else np.zeros((0, 1), dtype=np.float32)
 
     # ------------------------------------------------------------ results
+    def exact_destination(self, q: str) -> dict | None:
+        if not (settings.history and settings.personalize) or utility(q) or fragment(q):
+            return None
+        prefs, dismissed = self.history.sites(), self.history.unrelated_to(q)
+        pages = [page for page in self.history.exact_clicks(q, time.time() - 30 * 86400)
+                 if public_url(page["url"]) and page["url"] not in dismissed and site_pref(page["host"], prefs) >= 0
+                 and page["title"] and not _JUNK_TITLE.match(page["title"].strip())]
+        if pages and pages[0]["n"] >= 2 and (len(pages) == 1 or pages[0]["n"] >= 2 * pages[1]["n"]):
+            return pages[0]
+        return None
+
+    def fast_results(self, q: str, results: list, *, rerank: bool) -> Personal:
+        prefs = self.history.sites()
+        exact = self.exact_destination(q)
+        kept = [r for r in results if site_pref(r.host, prefs) != -2]
+        if rerank:
+            quality = signals(q, kept)
+            scored = []
+            for i, result in enumerate(kept):
+                rank = W_RANK / (1 + 0.25 * i)
+                preference = PREF_BONUS.get(site_pref(result.host, prefs), 0.0)
+                repeat = 0.55 if exact and result.url == exact["url"] else 0.0
+                scored.append((rank + quality[i] + 0.12 * topical_fit(q, result) + preference + repeat, result))
+            kept = [result for _, result in sorted(scored, key=lambda pair: pair[0], reverse=True)]
+        return Personal(results=kept, hidden=[r.host for r in results if site_pref(r.host, prefs) == -2], model="lexical")
+
     async def personalize(self, q: str, results: list, *, rerank: bool = True, exclude_search: int | None = None) -> Personal:
         """Rerank results and gather history for this query. Never mutates `results` (they are cached)."""
         now = time.time()
@@ -564,17 +591,22 @@ class Personalizer:
             sem = docs @ qvec if docs.shape[1] == qvec.shape[0] else np.zeros(len(kept))
             spread = float(sem.max() - sem.min()) if len(sem) else 0.0
             sem_n = (sem - sem.min()) / spread if spread > 0.05 else np.full(len(kept), 0.5)
-            w_sem = W_SEMANTIC if model != "lexical" else W_SEMANTIC / 2
+            w_sem = W_SEMANTIC if model != "lexical" else 0.10
             scored = []
             quality = signals(q, kept)
             familiar = self.familiar(now) if mine else {}
+            exact = self.exact_destination(q)
             for i, r in enumerate(kept):
                 rank = 1 / (1 + 0.25 * i)  # the provider's order, independent of page length
                 aff = 1 - np.exp(-affinity.get(r.host, 0.0)) if opened[r.host] >= 2 else 0.0
                 pref = PREF_BONUS.get(site_pref(r.host, prefs), 0.0)
                 revisit = 0.08 if r.url in visits else 0.0
                 known = familiar.get(r.host) or familiar.get(r.host.partition(".")[2], 0.0)
-                score = W_RANK * rank + w_sem * float(sem_n[i]) + W_AFFINITY * aff + pref + revisit + quality[i] + W_FAMILIAR * known
+                fit = topical_fit(q, r)
+                habit = (W_AFFINITY * aff + revisit) * min(1.0, 0.15 + 3 * fit)
+                habit += W_FAMILIAR * known * (0.15 + 0.85 * fit)
+                clicked = 0.55 if exact and r.url == exact["url"] else 0.0
+                score = W_RANK * rank + w_sem * float(sem_n[i]) + pref + quality[i] + habit + clicked
                 scored.append((score, -i, r))
             scored.sort(reverse=True, key=lambda t: (t[0], t[1]))
             kept = [r for _, _, r in scored]
@@ -598,6 +630,7 @@ class Personalizer:
         # different model or version than the one searched ("iphone 15 pro" for "iphone 16 pro").
         on_page = {r.url for r in kept}
         pages = [p for p in all_pages if p["url"] not in on_page and p["url"] not in dismissed
+                 and site_pref(p["host"], prefs) != -2 and public_url(p["url"])
                  and norm(p["q"] or "") not in dismissed] if mine else []
         known = self.known_word()
         if pages and RULES["site"]:

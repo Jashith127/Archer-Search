@@ -134,7 +134,7 @@
             {% for c in e.clicks %}
             {% set url = c.url|web_url %}
             <li class="h-click{% if e.match and e.match.how == 'page' and (c.title or c.host) == e.match.page %} is-match{% endif %}" data-click="{{ c.id }}">
-              {{ site_badge(c.host, cached=True) }}
+              {{ site_badge(c.host, c.title, cached=True) }}
               {% if url %}<a class="h-click-title" href="{{ url }}" rel="noreferrer noopener">{{ c.title or url }}</a>{% else %}<span class="h-click-title">{{ c.title or c.host }}</span>{% endif %}
               <span class="h-host">{{ c.host }}</span>
               <button type="button" class="h-remove" data-remove-click="{{ c.id }}" aria-label="Remove this page from history" title="Remove"><svg aria-hidden="true"><use href="#i-x"/></svg></button>

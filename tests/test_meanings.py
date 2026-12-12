@@ -144,3 +144,46 @@ def test_results_go_out_before_a_slow_panel(client):
     main, late = html.split("</main>")
     assert 'data-late-slot="hero"' in main and "Dune (2021 film)" not in main.split('data-late-slot="hero"')[0]
     assert 'data-late="hero"' in late and "2021 film by Denis Villeneuve" in late
+
+
+def test_a_destination_row_needs_the_top_result_to_be_the_named_front_page():
+    from archer import views
+    from archer.searxng import _to_result
+
+    def target(q, url, title="Title"):
+        found = views.navigation_target(q, [_to_result({"url": url, "title": title})])
+        return found and found["title"]
+
+    assert target("chatgpt", "https://chatgpt.com/", "ChatGPT") == "ChatGPT"
+    assert target("GitHub", "https://github.com/", "GitHub · Build software") == "GitHub"
+    assert target("netflix", "https://www.netflix.com/") == "Netflix"
+    assert target("chatgpt api pricing", "https://chatgpt.com/") is None  # extra words
+    assert target("chatgpt", "https://chatgpt.com/pricing") is None  # a deeper page
+    assert target("deepseek", "https://platform.deepseek.com/") is None  # a subdomain
+    assert target("mercedes", "https://www.mercedes-benz.com/") is None  # not the whole name
+
+
+def test_a_song_beats_a_same_named_series_only_on_enough_music_evidence():
+    from archer import views
+    from archer.query import classify
+    from archer.searxng import _to_result
+
+    wp = "https://en.wikipedia.org/wiki/"
+    series = [(wp + "Californication_(TV_series)", "Californication (TV series)"),
+              ("https://www.imdb.com/title/tt0904208/", "Californication (TV Series)")]
+    album = (wp + "Californication_(album)", "Californication (album)")
+    lyrics = ("https://genius.com/x", "Red Hot Chili Peppers - Californication Lyrics | Genius")
+    video = ("https://www.youtube.com/watch?v=YlUKcNNmywk", "Californication - YouTube")
+
+    def card(pages):
+        hero = views.Hero("entity", {"kind": "tv", "title": "Californication (TV series)"})
+        results = [_to_result({"url": u, "title": t}) for u, t in pages]
+        return views._music_choice(classify("californication"), hero, results)
+
+    song = card([*series, album, lyrics, video])
+    assert song.kind == "song" and song.data["other"] == "Californication (TV series)"
+    assert card([*series, lyrics, video]).kind == "entity"  # no album of that name
+    assert card([*series, album, lyrics]).kind == "entity"  # nothing to play
+    screen = [("https://tv.apple.com/us/show/x", "Californication"), ("https://www.netflix.com/title/1", "Californication")]
+    kept = card([*series, *screen, album, lyrics, video])  # mostly screen sites: series stays, song offered
+    assert kept.kind == "entity" and kept.data["others"][0]["title"] == "Californication (song)"

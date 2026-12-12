@@ -35,8 +35,9 @@
 {% set FIELD_ICONS = {"home_location": "#u-pin", "contact": "#u-info", "searxng_url": "#u-link", "results_url": "#u-link",
   "ai_base_url": "#u-link", "searxng_container": "#u-cube", "ollama_embed_model": "#u-cpu", "google_cx": "#u-hash", "public_host": "#u-globe", "port": "#u-hash"} %}
 
+{# A provider whose icon doesn't load gets its own dot mark, never its initial. #}
 {% macro logo(id, label, size="") -%}
-<span class="c-logo{% if size %} c-logo--{{ size }}{% endif %}" data-letter="{{ label[:1] }}">{% if id in LOGOS %}<img src="/api/favicon/{{ LOGOS[id] }}" alt="" loading="lazy" data-logo>{% else %}<svg aria-hidden="true"><use href="#u-code"/></svg>{% endif %}</span>
+<span class="c-logo{% if size %} c-logo--{{ size }}{% endif %}">{% if id in LOGOS %}<span class="subject-icon" aria-hidden="true" style="--h: {{ label|hue }}">{% for lit in label|subject_dots %}<i{% if lit %} class="is-lit"{% endif %}></i>{% endfor %}</span><img src="/api/favicon/{{ LOGOS[id] }}" alt="" loading="lazy" data-logo>{% else %}<svg aria-hidden="true"><use href="#u-code"/></svg>{% endif %}</span>
 {%- endmacro %}
 
 {% macro icon(href, cls="c-glyph") -%}
@@ -248,6 +249,25 @@
 <div class="c-group-head"><h2>{% if glyph %}<svg aria-hidden="true"><use href="{{ glyph }}"/></svg>{% endif %}{{ title }}</h2>{% if text %}<p>{{ text }}</p>{% endif %}</div>
 {%- endmacro %}
 
+{# {% call sec("Title", "What it's for") %}…{% endcall %}: one settings section, its name and a line
+   on what it does in the left column, its controls on one flat panel beside it. #}
+{% macro sec(title, text="") -%}
+<section class="c-sec">
+  <div class="c-sec-head"><h2>{{ title }}</h2>{% if text %}<p>{{ text }}</p>{% endif %}</div>
+  <div class="c-sec-body">{{ caller() }}</div>
+</section>
+{%- endmacro %}
+
+{# Minimise, maximise and close for ArcherWindow (window/src/Window.cs). Hidden in a browser: the
+   browser already has its own, and these buttons post messages its page cannot act on. #}
+{% macro winctl() -%}
+<div class="winctl" data-winctl>
+  <button type="button" class="winctl-btn" data-winctl-act="minimize" tabindex="-1" title="Minimise" aria-label="Minimise"><svg aria-hidden="true"><use href="#c-win-min"/></svg></button>
+  <button type="button" class="winctl-btn" data-winctl-act="maximize" tabindex="-1" title="Maximise" aria-label="Maximise"><svg aria-hidden="true"><use href="#c-win-max"/></svg></button>
+  <button type="button" class="winctl-btn winctl-close" data-winctl-act="close" tabindex="-1" title="Close" aria-label="Close"><svg aria-hidden="true"><use href="#c-win-close"/></svg></button>
+</div>
+{%- endmacro %}
+
 {# The values to paste, drawn as the dialog they go into. #}
 {% macro copy_rows(rows, title="Add site search") -%}
 <div class="c-mock" role="group" aria-label="Values for the browser's {{ title }} dialog">
@@ -325,7 +345,7 @@
       <div class="c-mock-bar"><i></i><i></i><i></i><span>Inactive shortcuts</span></div>
       <div class="c-mock-list">
         <div class="c-mock-row"><span class="c-mock-mark">{{ pixel_mark(14) }}</span><b>Archer</b><code>{{ host }}</code><span class="c-mock-btn">Activate</span></div>
-        <div class="c-mock-row is-dim"><span class="c-mock-mark"></span><b>Other site</b><code>example.com</code><span class="c-mock-btn">Activate</span></div>
+        <div class="c-mock-row is-dim"><span class="c-mock-mark"></span><b>Wikipedia</b><code>en.wikipedia.org</code><span class="c-mock-btn">Activate</span></div>
       </div>
     </div>
     <p class="c-foot c-foot--warn">Avoid <b>Add</b> in Chrome, Edge and Brave: their dialog has no suggestions field, so a hand-added Archer gives no address-bar suggestions and hides the real one.</p>

@@ -1187,7 +1187,8 @@ def test_facts_take_the_form_of_what_they_hold():
 def test_entity_facts_are_shaped(client):
     html = client.get("/search", params={"q": "zendaya"}).text
     assert "fact--measure" in html and "fact--place" in html and "fact--people" in html
-    assert 'class="monogram"' in html and ">TH<" in html                     # Tom Holland as a monogram link
+    assert 'class="monogram"' in html and ">Tom Holland</span>" in html
+    assert 'class="subject-icon" aria-hidden="true"' in html                # the label stays beside the graphical mark
     assert 'href="/search?q=Tom+Holland"' in html
 
 

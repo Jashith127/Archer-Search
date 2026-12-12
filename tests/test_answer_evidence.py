@@ -151,7 +151,19 @@ def test_gap_queries():
     assert gap_queries("   ", "x", 2026) == []
 
 
-def test_gap_search_adds_results_in_query_order_and_counts_searches():
+def test_comparison_retrieval_keeps_exact_versions_and_targets_a_missing_facet():
+    from archer.ai_service import comparison_gap
+
+    question = "deepseek v4 pro 0813 vs glm 5.3"
+    evidence = [Evidence("S1", "DeepSeek V4 Pro", "", "coding results and API pricing", kind="page"),
+                Evidence("S2", "GLM-5.3", "", "coding, API pricing and benchmark methodology", kind="page")]
+    assert not covered(evidence, question)
+    assert comparison_gap(evidence, question) == "deepseek v4 pro 0813 coding"
+    evidence.append(Evidence("S3", "DeepSeek V4 Pro 0813", "", "coding results and benchmark methodology", kind="page"))
+    assert comparison_gap(evidence, question) == "deepseek v4 pro 0813 API pricing per million tokens"
+
+
+def test_gap_search_stops_after_one_follow_up():
     class Searx:
         async def search(self, q, category="general", page=1):
             await asyncio.sleep(0.01 if page == 1 else 0)  # the later query answers first
@@ -162,6 +174,27 @@ def test_gap_search_adds_results_in_query_order_and_counts_searches():
                           evidence=[])
     box = SimpleNamespace(searches=0)
     found = asyncio.run(AIService.gap_search(service, run, box))
-    assert [e.title for e in found] == ["latest corridorkey release p1", f"latest corridorkey release {__import__('datetime').datetime.now().year} p1"]
-    assert box.searches == 2
+    assert [e.title for e in found] == ["latest corridorkey release p1"]
+    assert box.searches == 1
     assert asyncio.run(AIService.gap_search(service, run, box)) == []  # its two searches are spent
+
+
+def test_source_ids_typed_into_prose_become_citations_not_text():
+    from archer.ai_service import validate_block
+    from archer.evidence import add
+
+    evidence = []
+    add(evidence, "Episode guide", "https://example.com/guide", "The series premiered on October 13 with 8 episodes.", kind="page")
+    block = validate_block({"kind": "summary", "text": "It premiered on October 13 with 8 episodes. [S1][S9]",
+                            "citations": []}, evidence)
+    assert block["text"] == "It premiered on October 13 with 8 episodes."
+    assert block["citations"] == ["S1"]  # an id that was never sent is dropped, not cited
+
+
+def test_a_terse_follow_up_is_searched_with_its_subject():
+    from archer.ai_service import standalone
+
+    assert standalone("ep 3?", "vision quest episodes") == "vision quest episodes episode 3"
+    assert standalone("and the price?", "pixel 10 pro") == "pixel 10 pro and the price"
+    assert standalone("how long does the battery last", "pixel 10 pro") == "how long does the battery last"
+    assert standalone("vision quest", "vision quest") == "vision quest"

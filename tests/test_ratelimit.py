@@ -90,11 +90,11 @@ def test_duckduckgo_captcha_falls_back_to_searxng(monkeypatch):
     assert searxng.cooling("duckduckgo")
 
 
-def test_keyed_providers_join_the_chain_only_with_keys(monkeypatch):
+def test_keys_do_not_join_the_automatic_fallback_chain(monkeypatch):
     assert searxng.fallback_order("searxng") == ["searxng", "duckduckgo"]
     monkeypatch.setattr(settings, "brave_api_key", "k")
     monkeypatch.setattr(settings, "serper_api_key", "k")
-    assert searxng.fallback_order("duckduckgo") == ["duckduckgo", "google:serper", "brave", "searxng"]
+    assert searxng.fallback_order("duckduckgo") == ["duckduckgo", "searxng"]
 
 
 def test_everything_failing_reports_an_error():
@@ -200,25 +200,6 @@ def test_searxng_requests_turn_wikidata_off():
     assert seen[0]["categories"] == "general"
 
 
-def test_a_working_nothing_found_is_cached_but_a_rate_limit_is_not():
-    calls = []
-
-    def empty(request):
-        calls.append(request.url.path)
-        return httpx.Response(200, json={"results": [], "unresponsive_engines": []})
-    s = search(empty)
-    asyncio.run(s.search("zzqx nothing", "news"))
-    asyncio.run(s.search("zzqx nothing", "news"))
-    assert len(calls) == 1
-
-    limited = Upstream(searxng_down=True)
-    s = search(limited)
-    settings.search_fallback = False
-    asyncio.run(s.search("anything"))
-    asyncio.run(s.search("anything"))
-    assert limited.calls.count("127.0.0.1") == 2
-
-
 def test_only_real_rate_limits_count():
     for reason in ("Suspended: too many requests", "Suspended: CAPTCHA", "HTTP error 429", "Google's daily query limit is used up",
                    "Brave's rate limit or monthly credit is used up", "Quota exceeded"):
@@ -248,11 +229,34 @@ def test_a_working_nothing_found_is_cached_but_a_rate_limit_is_not(monkeypatch):
     s = search(empty)
     asyncio.run(s.search("zzqx nothing", "news"))
     asyncio.run(s.search("zzqx nothing", "news"))
-    assert len(calls) == 1
+    assert calls == ["/search", "/"]  # primary and free fallback, then the short empty-result cache
 
     monkeypatch.setattr(settings, "search_fallback", False)
     limited = Upstream(searxng_down=True)
     s = search(limited)
     asyncio.run(s.search("anything"))
     asyncio.run(s.search("anything"))
-    assert limited.calls.count("127.0.0.1") == 2
+    assert limited.calls.count("127.0.0.1") == 1  # cooldown, not a cached search result
+    for entry in searxng._limits.values():
+        entry["until"] = 0
+    limited.searxng_down = False
+    assert asyncio.run(s.search("anything")).results
+
+
+def test_retry_after_overrides_the_default_cooldown(monkeypatch):
+    monkeypatch.setattr(settings, "search_fallback", False)
+    clock = [1000]
+    monkeypatch.setattr(searxng.time, "time", lambda: clock[0])
+    calls = []
+
+    def upstream(request):
+        calls.append(request.url.path)
+        return httpx.Response(429, headers={"Retry-After": "2"})
+
+    engine = search(upstream)
+    asyncio.run(engine.search("first"))
+    clock[0] += 1
+    asyncio.run(engine.search("second"))
+    clock[0] += 1
+    asyncio.run(engine.search("third"))
+    assert calls == ["/search", "/search"]

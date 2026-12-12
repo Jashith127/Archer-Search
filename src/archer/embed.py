@@ -180,7 +180,12 @@ class Embeddings:
         if choice == "lexical":
             return LEXICAL
         if choice == "ollama":
+            from urllib.parse import urlsplit
+
             base = settings.ai_base_url if settings.ai_provider == "ollama" and settings.ai_base_url else "http://127.0.0.1:11434"
+            host = urlsplit(base).hostname
+            if host not in ("127.0.0.1", "::1", "localhost"):
+                return LEXICAL  # history text is only embedded on this machine
             key = f"ollama:{settings.ollama_embed_model}@{base}"
             if key not in self._models:
                 self._models[key] = OllamaEmbedder(settings.ollama_embed_model, base.removesuffix("/v1"))

@@ -145,6 +145,34 @@ def test_failures_fall_back_to_duckduckgo_and_say_so(monkeypatch):
     assert out.error.startswith("Brave Search isn't set up yet") and not out.results
 
 
+def test_slow_primary_leaves_time_for_one_free_fallback(monkeypatch):
+    from archer import searxng
+    monkeypatch.setattr(settings, "search_fallback", True)
+    monkeypatch.setattr(settings, "brave_api_key", "unused-key")
+    monkeypatch.setattr(settings, "serper_api_key", "unused-key")
+    monkeypatch.setattr(searxng, "PRIMARY_BUDGET", 0.05)
+    monkeypatch.setattr(searxng, "RECOVERY_BUDGET", 0.25)
+    hosts = []
+
+    async def reply(request):
+        hosts.append(request.url.host)
+        if request.url.host == "html.duckduckgo.com":
+            return httpx.Response(200, text=DDG_PAGE)
+        await asyncio.sleep(1)
+        raise AssertionError("primary exceeded its allotted time")
+
+    async def go():
+        async with mock(reply) as http:
+            service = Search(http)
+            first, second = await asyncio.gather(service.search("asyncio"), service.search("asyncio"))
+            first.results[0].title = "changed"
+            assert second.results[0].title != "changed"
+            return second
+
+    assert run(go()).provider == "duckduckgo"
+    assert hosts == [httpx.URL(settings.searxng_url).host, "html.duckduckgo.com"]
+
+
 def test_categories_a_provider_lacks_come_from_duckduckgo(monkeypatch):
     monkeypatch.setattr(settings, "search_provider", "google")
     monkeypatch.setattr(settings, "google_backend", "cse")

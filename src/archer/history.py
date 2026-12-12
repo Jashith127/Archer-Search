@@ -128,6 +128,9 @@ class History:
         rows = self._q("SELECT * FROM searches WHERE id=?", (search_id,))
         return dict(rows[0]) if rows else None
 
+    def finish_search_card(self, search_id: int, about: str, hero: str) -> None:
+        self._x("UPDATE searches SET hero=? WHERE id=? AND about IN ('', ?)", (hero[:200], search_id, about))
+
     def record_click(self, search_id: int | None, url: str, title: str = "", snippet: str = "", position: int = 0,
                      now: float | None = None) -> int | None:
         now = time.time() if now is None else now
@@ -316,6 +319,14 @@ class History:
         """(host, query norm, time) for every click that came from a search: the raw site affinity data."""
         rows = self._q("SELECT c.host, s.norm, c.at FROM clicks c JOIN searches s ON s.id=c.search_id")
         return [dict(r) for r in rows]
+
+    def exact_clicks(self, q: str, since: float) -> list[dict]:
+        """Recent distinct search visits grouped by destination for the same query."""
+        rows = self._q("SELECT c.url, c.title, c.host, MAX(c.at) AS last, COUNT(*) AS n "
+                       "FROM searches s JOIN clicks c ON c.search_id=s.id "
+                       "WHERE s.norm=? AND s.tab='all' AND c.at>=? "
+                       "GROUP BY c.url ORDER BY n DESC, last DESC LIMIT 8", (norm(q), since))
+        return [dict(row) for row in rows]
 
     def top_hosts(self, limit: int = 12) -> list[dict]:
         rows = self._q("SELECT host, COUNT(*) AS n, MAX(at) AS last FROM clicks WHERE host<>'' GROUP BY host ORDER BY n DESC, last DESC LIMIT ?", (limit,))

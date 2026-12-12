@@ -9,6 +9,7 @@ import asyncio
 import logging
 import re
 import threading
+from time import perf_counter
 import zlib
 
 import httpx
@@ -155,6 +156,11 @@ def _hue(text: str) -> int:
     return zlib.crc32(text.encode()) % 360
 
 
+def _subject_dots(text: str) -> list[bool]:
+    code = zlib.crc32(text.encode()) | 0x0420
+    return [bool(code & (1 << index)) for index in range(16)]
+
+
 # Currency code -> flag country (ISO 3166). EUR uses the EU flag.
 _CURRENCY_COUNTRY = {
     "USD": "us", "INR": "in", "EUR": "eu", "GBP": "gb", "JPY": "jp", "AUD": "au", "CAD": "ca", "SGD": "sg",
@@ -191,6 +197,7 @@ def _rate_limits() -> list[dict]:
     templates/ratelimit_banner.html. Only whole providers count, and only ones that are set up: an engine
     suspended inside SearXNG (its "brave" or "google") is not the Brave or Google provider."""
     ready = {name.split(":")[0] for name in fallback_order(websearch.backend())}
+    ready.update(name for name in ("google", "brave") if websearch.configured(name)[0])
     out = []
     for entry in active_limits():
         key = entry["provider"]
@@ -207,6 +214,7 @@ templates.env.globals["suggest_max_length"] = SUGGEST_MAX_LENGTH
 templates.env.filters["ago"] = _ago
 templates.env.filters["currency_flag"] = _currency_flag
 templates.env.filters["hue"] = _hue
+templates.env.filters["subject_dots"] = _subject_dots
 templates.env.filters["site_name"] = _site_name
 templates.env.filters["qs"] = quote_plus
 # encodeURIComponent's output, so a URL built here matches the one archer.js fetches (and the preload is reused).
@@ -273,14 +281,18 @@ async def _personal_view(request: Request, view: views.View) -> Personal | None:
     with history paused, since they are settings)."""
     personal = None
     if settings.personalize and view.q.strip():
+        ranker = personalizer(request)
+        started = perf_counter()
         try:
-            personal = await personalizer(request).personalize(view.q, view.results, rerank=view.tab == "all")
-            view.results = personal.results
-            prefs = history_store(request).sites()
-            view.discussions = [d for d in view.discussions if site_pref(d.host, prefs) != -2]
+            async with asyncio.timeout(0.10):
+                personal = await ranker.personalize(view.q, view.results, rerank=view.tab == "all")
         except Exception as exc:  # personalization is a bonus; the plain page must still render
-            log.warning("personalization failed: %s", type(exc).__name__)
-            personal = None
+            log.debug("using lightweight search ranking: %s", type(exc).__name__)
+            personal = ranker.fast_results(view.q, view.results, rerank=view.tab == "all")
+        view.results = personal.results
+        log.debug("personal ranking %.0f ms, model=%s", (perf_counter() - started) * 1000, personal.model or "lightweight")
+        prefs = history_store(request).sites()
+        view.discussions = [d for d in view.discussions if site_pref(d.host, prefs) != -2]
     return personal
 
 
@@ -309,24 +321,40 @@ async def search(request: Request, q: str = Query(""), tab: str = Query("all"), 
 
 
 async def _search_page(request: Request, q: str, tab: str, p: int, full: bool, about: str, ai: AIService, session):
+    exact = None
+    if tab == "all" and p == 1 and not (full or about) and settings.history and settings.personalize:
+        exact = personalizer(request).exact_destination(q)
     yield templates.get_template("search.html").render(
         {"request": request, "q": " ".join(q.split()) if q.strip() else q, "tab": tab, "ai_view": full, "open_ended": True,
-         "starting": local_starting()})
+         "starting": local_starting(), "exact_destination": exact,
+         "capture_clicks": settings.history and p == 1 and not _prefetch(request)})
     context = await _search_context(request, q, tab, p, full, about, ai, session)
     view: views.View = context["v"]
-    _warm_lazy(request, view)  # the strips the results page shows start now, not after the panel
-    yield templates.get_template("search_main.html").render({"request": request, **context})
-    if view.pending:
-        # The results are up; the knowledge panel follows when Wikipedia answers.
-        try:
-            await view.pending()
-        except Exception as exc:  # the page is already readable; a failed panel just doesn't appear
-            log.warning("knowledge panel failed: %s", type(exc).__name__)
-        else:
-            _warm_lazy(request, view)
-            context["ai"] = ai.info(session, _snapshot(ai, session, view))
-            _record(request, view, q, tab, full, context["chosen"])
-            yield templates.get_template("search_late.html").render({"request": request, **context})
+    if exact and context["personal"]:
+        context["personal"].recall = [page for page in context["personal"].recall if page["url"] != exact["url"]]
+    # Judged after personal ranking and blocking; a destination you keep opening takes its place.
+    context["navigation"] = (views.navigation_target(view.q, view.results)
+                             if tab == "all" and p == 1 and not (full or about or exact) else None)
+    pending = view.pending
+    try:
+        yield templates.get_template("search_main.html").render({"request": request, **context})
+        _warm_lazy(request, view)
+        if pending:
+            try:
+                settled = await pending
+            except Exception as exc:  # the page is already readable; a failed panel just doesn't appear
+                log.warning("knowledge panel failed: %s", type(exc).__name__)
+            else:
+                view.hero, view.hero_failed, view.lazy = settled.hero, settled.hero_failed, settled.lazy
+                _warm_lazy(request, view)
+                context["ai"] = ai.info(session, _snapshot(ai, session, view))
+                if context["history_id"] and settings.history and view.hero:
+                    history_store(request).finish_search_card(context["history_id"], context["chosen"] or view.remembered,
+                                                              _hero_history_label(view))
+                yield templates.get_template("search_late.html").render({"request": request, **context})
+    finally:
+        if pending and not pending.done():
+            pending.cancel()
     yield "</body>\n</html>\n"
 
 
@@ -364,16 +392,19 @@ def _snapshot(ai: AIService, session, view: views.View):
     return ai.snapshot(session, view) if view.tab == "all" and view.page == 1 else None
 
 
+def _hero_history_label(view: views.View) -> str:
+    if not view.hero:
+        return ""
+    title = view.hero.data.get("title", "") if isinstance(view.hero.data, dict) else ""
+    return f"{view.hero.kind}:{title}"
+
+
 def _record(request: Request, view: views.View, q: str, tab: str, full: bool, chosen: str) -> int | None:
-    """Save this search in history (page 1, not a prefetch). Saving it again later, once a deferred
-    panel is known, updates the same entry with the panel's name."""
+    """Save the search and any explicit meaning choice once."""
     if not (settings.history and q.strip() and view.page == 1 and not _prefetch(request)):
         return None
     store: History = history_store(request)
-    hero = ""
-    if view.hero:
-        hero = view.hero.kind + (":" + str(view.hero.data.get("title", "")) if isinstance(view.hero.data, dict) else "")
-    history_id = store.record_search(q, tab, "ai" if full else "search", chosen, hero[:200])
+    history_id = store.record_search(q, tab, "ai" if full else "search", chosen, _hero_history_label(view)[:200])
     if chosen:
         store.remember_meaning(q, chosen)
     return history_id
@@ -386,11 +417,15 @@ async def _search_context(request: Request, q: str, tab: str, p: int, full: bool
         # A meaning picked from "Other meanings" before is what this name means to you.
         about = store.meaning(q)
     # AI Mode's page is built around the panel and its evidence, so it waits for the panel.
-    view = (await views.build(request.app.state.searx, request.app.state.ext, q, tab, p, about, defer=not full,
-                              on_hero=lambda early: _warm_lazy(request, early))
+    view = (await views.build(request.app.state.searx, request.app.state.ext, q, tab, p, about, defer=not full)
             if q.strip() else views.View("", "all", 1, classify("")))
     view.remembered = about if about and not chosen else ""
-    personal = await _personal_view(request, view)
+    try:
+        personal = await _personal_view(request, view)
+    except BaseException:
+        if view.pending:
+            view.pending.cancel()
+        raise
     history_id = _record(request, view, q, tab, full, chosen)
     # A deferred panel's AI card comes with the panel (search_late.html): the card reads the panel.
     snapshot = None if view.pending else _snapshot(ai, session, view)
@@ -734,7 +769,7 @@ _favicons = TTLCache(ttl=7 * 86400, size=2000)
 @app.get("/api/favicon/{host}")
 async def favicon(request: Request, host: str, cached: bool = False) -> Response:
     """Site icons for result badges, fetched server-side and cached, so the browser
-    never contacts a third party per result. Misses return 404 and the page keeps the letter.
+    never contacts a third party per result. Misses return 404 and the page keeps its subject mark.
     `cached` answers from the cache only: the history page uses it so that listing the sites you
     visited never asks an icon service about them."""
     host = host.lower()

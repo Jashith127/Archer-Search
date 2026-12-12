@@ -14,7 +14,7 @@ import math
 import re
 import time
 import zipfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 
 import httpx
@@ -354,6 +354,24 @@ def find(cat: Catalog, text: str) -> Model | None:
     return None
 
 
+def might_name_model(text: str) -> bool:
+    if _catalog is not None:
+        return find(_catalog, text) is not None
+    return bool(re.search(
+        r"\b(?:gpt|o[134]|claude|opus|haiku|sonnet|gemini|gemma|llama|deepseek|qwen|grok|glm|kimi|mistral|mixtral|"
+        r"command r|phi|llm|benchmark)\b", text, re.I))
+
+
+def cached_exact(text: str) -> tuple[Model, str] | None:
+    if _catalog is None:
+        return None
+    requested = re.findall(r"[a-z]+|\d+", text.casefold())
+    for model in _catalog.models:
+        if re.findall(r"[a-z]+|\d+", model.name.casefold()) == requested:
+            return model, _catalog.as_of
+    return None
+
+
 def _ago(d: date, today: date) -> str:
     days = (today - d).days
     if days < 0:
@@ -505,6 +523,9 @@ def _priced(models: list[Model]) -> bool:
 def panel(cat: Catalog, model: Model, today: date | None = None, prices: dict | None = None,
           rate: "fx.Rate | None" = None) -> dict:
     today = today or date.today()
+    models = [replace(entry) for entry in cat.models]
+    model = next((entry for entry in models if entry.name == model.name), replace(model))
+    cat = replace(cat, models=models)
     for m in cat.models:
         m.cost = modelprices.lookup(prices or {}, m.name)
         m.price = m.cost.blended if m.cost else None

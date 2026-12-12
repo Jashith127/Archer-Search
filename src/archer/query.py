@@ -26,6 +26,7 @@ KIND_HINTS = {
     "actor": ("person", "actor"), "actress": ("person", "actress"), "singer": ("person", "singer"),
     # Motorsport. "racing series" is longer than "series", so the sorted alternation tries it first.
     "car": ("car", "car"), "rally": ("race", "rally"), "racing series": ("race", "racing series"),
+    "video game": ("game", "video game"), "game": ("game", "video game"), "circuit": ("circuit", "circuit"),
     # Clubs and esports: "arsenal fc", "inter football club", "sentinels esports".
     "fc": ("club", "football club"), "football club": ("club", "football club"),
     # Esports: a team or a player, either one. A game's name also says which game's panel to draw:

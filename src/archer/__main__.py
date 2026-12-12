@@ -173,6 +173,12 @@ def _run_tray(server: "uvicorn.Server", thread: threading.Thread, restart: threa
         server.should_exit = True
         icon.stop()
 
+    def quit_app(icon, item):
+        # The companion window goes with Archer; on a restart it stays and reconnects by itself.
+        from archer.window import close_window
+        close_window(settings.port)
+        stop(icon)
+
     def restart_app(icon=None, item=None):
         restart.set()
         stop(tray)
@@ -207,7 +213,7 @@ def _run_tray(server: "uvicorn.Server", thread: threading.Thread, restart: threa
         pystray.MenuItem(searxng_label, toggle_searxng, visible=show_native),
         pystray.MenuItem("Start with Windows", toggle_autostart, checked=lambda item: autostart.enabled()),
         pystray.MenuItem("Restart", restart_app),
-        pystray.MenuItem("Quit", lambda icon, item: stop(icon)),
+        pystray.MenuItem("Quit", quit_app),
     )
     tray = pystray.Icon("archer", make_icon(64), f"Archer · {settings.base_url}", menu)
     tray.run(setup=ready)
@@ -279,6 +285,8 @@ def main() -> None:
                 thread.join(0.5)
         except KeyboardInterrupt:
             server.should_exit = True
+            from archer.window import close_window
+            close_window(settings.port)
         companion.searxng_shutdown()
     else:
         restart = threading.Event()

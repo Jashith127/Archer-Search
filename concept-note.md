@@ -14,6 +14,21 @@ SearXNG or a DeepSeek key.
   Settings page: Home, Search, AI, Personal, Startup, Browser, Connections, Privacy & data.
   **First-run setup** (`/app/welcome`) walks through search, AI, personal defaults, startup and
   browser in seven steps and opens automatically until it is finished.
+- **Companion redesign (10 December 2026):** the companion is a working screen, not a page, so it
+  takes an app frame instead of the results header: a 56px top bar (mark and name, a field that
+  searches the settings themselves with Ctrl K, an "Open Archer" button) over a 224px labelled
+  sidebar and the pane, split by 1px rules on one #0a0a0a ground. Each pane opens with its name as
+  the h1 and one line on what is set now; settings sit in sections, a 248px label column beside one
+  flat #111 panel. Home answers "is Archer working, and what still needs me?": the line under the
+  title lists what needs attention, and the route a search takes (address bar, Archer, results, AI
+  answers) shows each hop with its state, the mark's cells between two hops lit mint when both
+  work. Mint is the one hue and only marks what works; amber words mark what needs you; nothing
+  pulses. Figures and the address are set in Doto (OFL, bundled in `static/fonts/`), a dot-matrix
+  face whose dots are the mark's cells; everything else is DM Sans (DM Mono is not used here). The
+  switch is a squared track whose knob is a mark cell that leaves three fading cells behind it when
+  on. The Classic/Balanced results-page silhouettes, the sign-in timeline and the mock browser
+  dialogs stay. The sidebar folds to an icon rail under 900px and to a row of icons under 640px.
+  Superseded the 17 October layout below.
 - **Companion layout (17 October 2026):** laid out as one more Archer page, built from the results
   page's own components. The results header (pixel mark, search bar, icon tabs with the white
   underline) carries the eight sections; content is the left-aligned 820px column. Each section
@@ -485,6 +500,15 @@ These use the rate from your current usage, about $0.16 per million tokens, and 
   - AI generation will run only through a POST endpoint that checks `Sec-Fetch-Site: same-origin`. A plain `GET /search` never spends money, so a malicious page can't burn your DeepSeek credit.
 - **One machine only.** Archer is local-only by design. Using it on other devices would need real hosting with authentication, which is out of scope for now.
 - **Routing mistakes.** When GLiNER2 is wrong or unsure, the worst outcome is a plain results page. The switcher, the AI chips and `!g` let you correct it in one click, and the correction log improves the model over time.
+
+## Picking the meaning (evidence rules)
+- **Open-site row.** Shown only when the top-ranked result is the front page of a domain spelled exactly like the whole query. No site is named in code. A destination you keep opening for that query takes its place.
+- **Song against a film or series of the same name.** The song needs a same-named album, a track or lyrics page and something to play, and at least as many distinct music sites as screen sites in the top ten. Either way the other reading is a chip, and picking it is remembered.
+- **Terse AI follow-ups** ("ep 3?") are searched together with the conversation's subject. Source ids a model types into prose are moved into its citations.
+
+## Cards and the first screen
+
+Web links belong on the first screen. Tall information cards (entity, product, AI model) open compact with a "Show full card" button, and cast and filmography grids follow the first three web results. Answer tools (calculator, weather, timer and the like) stay full height, because they are what was asked for.
 
 ## Build order
 0. ~~Workspace, tray app, `install.cmd`, Helium setup page, and placeholder `/search` and `/suggest` endpoints~~ (done)

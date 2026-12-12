@@ -1,4 +1,4 @@
-# Installs Archer's dependencies, adds Desktop and Start menu shortcuts, then starts it.
+# Installs Archer's dependencies, builds the companion window, adds Desktop and Start menu shortcuts, then starts it.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 
@@ -19,6 +19,18 @@ try {
     New-Item -ItemType Directory -Force $data | Out-Null
     $ico = Join-Path $data 'archer.ico'
     & (Join-Path $root '.venv\Scripts\python.exe') -m archer.icon $ico
+
+    # The companion's own window (window\build.ps1, compiled with the C# compiler Windows ships). If it
+    # can't be built, the companion opens as a Chromium --app window instead, so this never stops the install.
+    $window = Join-Path $root 'bin\ArcherWindow.exe'
+    Get-Process ArcherWindow -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $window } | Stop-Process -Force -ErrorAction SilentlyContinue
+    try {
+        & (Join-Path $root 'window\build.ps1') -Out $window | Out-Null
+        Write-Host 'Built the companion window.'
+    } catch {
+        Write-Host "Couldn't build the companion window ($($_.Exception.Message)); the companion will open in a browser window."
+    }
+    $ErrorActionPreference = 'Stop'
 
     $exe = Join-Path $root '.venv\Scripts\archerw.exe'
     $shell = New-Object -ComObject WScript.Shell

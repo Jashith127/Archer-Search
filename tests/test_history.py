@@ -171,6 +171,32 @@ def test_sites_opened_after_similar_searches_rise(store):
     assert other.results[0].host == "site0.com"
 
 
+def test_exact_navigation_respects_local_controls(store, monkeypatch):
+    platform = "https://platform.deepseek.com/"
+    now = time.time()
+    for offset in (8000, 4000):
+        at = now - offset
+        search = store.record_search("DeepSeek", now=at)
+        store.record_click(search, platform, "DeepSeek Platform", now=at)
+    ranker = Personalizer(store, Concepts())
+    results = [result("https://deepseek.com/", "DeepSeek"), result(platform, "DeepSeek Platform")]
+    assert ranker.exact_destination(" deepseek ")["url"] == platform
+    assert ranker.exact_destination("deepseek documentation") is None
+    assert ranker.fast_results("deepseek", results, rerank=True).results[0].url == platform
+    with monkeypatch.context() as opts:
+        opts.setattr(settings, "history", False)
+        assert ranker.exact_destination("deepseek") is None
+    with monkeypatch.context() as opts:
+        opts.setattr(settings, "personalize", False)
+        assert ranker.exact_destination("deepseek") is None
+    store.set_site("platform.deepseek.com", "block")
+    assert ranker.exact_destination("deepseek") is None
+    assert all(r.url != platform for r in ranker.fast_results("deepseek", results, rerank=True).results)
+    store.set_site("platform.deepseek.com", None)
+    store.mark_unrelated("deepseek", platform)
+    assert ranker.exact_destination("deepseek") is None
+
+
 def test_related_searches_and_recall_by_meaning(store):
     sid = store.record_search("RTX 4050 laptop 1440p gaming monitor")
     store.record_click(sid, "https://forum.example.com/t/1", "Can a 4050 drive a 1440p screen?", "gpu monitor")

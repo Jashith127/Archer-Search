@@ -6,6 +6,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from archer import utilities, views
+from archer.searxng import research_search
 from archer.evidence import add, discussion_host
 from archer.sources import github, weather, wiki, watch
 from archer.imagerank import relevant_images
@@ -121,7 +122,7 @@ class Toolbox:
             if self.searches >= 3 or any(t.startswith("!") for t in args.query.split()):
                 raise ValueError("Search budget reached or unsupported bang query.")
             self.searches += 1
-            response = await self.searx.search(args.query, args.category)
+            response = await research_search(self.searx, args.query, args.category)
             for result in response.results[:6]:
                 add(self.evidence, result.title, result.url, result.content or "Search result title only: " + result.title,
                     published=result.date, engines=result.engines, thumbnail=public_url(result.thumbnail))
@@ -135,7 +136,7 @@ class Toolbox:
             if getattr(self, "media_searches", 0) >= 2 or any(t.startswith("!") for t in args.query.split()):
                 raise ValueError("Media search limit reached or unsupported query.")
             self.media_searches = getattr(self, "media_searches", 0) + 1
-            response = await self.searx.search(args.query, args.category)
+            response = await research_search(self.searx, args.query, args.category)
             # Only pictures whose title or address names the subject; the rest merely appeared for the query.
             results = relevant_images(args.query, response.results)
             found = []

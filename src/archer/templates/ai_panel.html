@@ -98,7 +98,7 @@
       </form>
       </div>
       <details class="ai-sources" data-ai-sources>
-        <summary><span class="ai-sources-title">Sources</span><span class="ai-count" data-ai-source-count>{{ ai.sources|length }}</span><span class="ai-sources-peek" data-ai-sources-peek aria-hidden="true">{% for source in ai.sources if source.url %}{% if loop.index <= 4 %}{{ site_badge(source.url.split('/')[2]) }}{% endif %}{% endfor %}</span></summary>
+        <summary><span class="ai-sources-title">Sources</span><span class="ai-count" data-ai-source-count>{{ ai.sources|length }}</span><span class="ai-sources-peek" data-ai-sources-peek aria-hidden="true">{% for source in ai.sources if source.url %}{% if loop.index <= 4 %}{{ site_badge(source.url.split('/')[2], source.title) }}{% endif %}{% endfor %}</span></summary>
         <div class="ai-sources-tools">
           <button type="button" class="ai-link" data-ai-select aria-pressed="false">Select to compare</button>
           <button type="button" class="ai-icon-button ai-sources-close" data-ai-sources-close aria-label="Close sources"><svg aria-hidden="true"><use href="#i-x"/></svg></button>
@@ -108,7 +108,7 @@
           <div class="ai-source" data-source-id="{{ source.id }}" data-source-url="{{ source.url }}" data-source-kind="{{ source.kind }}">
             <label class="ai-source-pick"><input type="checkbox" value="{{ source.id }}" aria-label="Select {{ source.title }} for comparison"></label>
             <div class="ai-source-body">
-              <span class="ai-source-site">{% if source.url %}{{ site_badge(source.url.split('/')[2]) }}{{ source.url.split('/')[2]|replace('www.', '') }}{% else %}<span class="badge ai-badge-archer">{{ pixel_mark(14) }}</span>Archer {{ source.kind }}{% endif %}<span class="ai-source-id">{{ source.id }}</span></span>
+              <span class="ai-source-site">{% if source.url %}{{ site_badge(source.url.split('/')[2], source.title) }}{{ source.url.split('/')[2]|replace('www.', '') }}{% else %}<span class="badge ai-badge-archer">{{ pixel_mark(14) }}</span>Archer {{ source.kind }}{% endif %}<span class="ai-source-id">{{ source.id }}</span></span>
               {% if source.url %}<a href="{{ source.url }}" target="_blank" rel="noopener noreferrer">{{ source.title }}</a>{% else %}<strong>{{ source.title }}</strong>{% endif %}
             </div>
           </div>

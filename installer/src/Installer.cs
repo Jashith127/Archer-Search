@@ -76,15 +76,16 @@ namespace ArcherSetup
         // An upgrade replaces files that the running app holds open, so stop this install's Archer first.
         static void StopRunning(Job job)
         {
-            string venv = Path.Combine(Dir, ".venv").ToLowerInvariant();
+            // Archer's Python and its companion window (bin\ArcherWindow.exe, which the unpack overwrites).
+            var roots = new[] { Path.Combine(Dir, ".venv").ToLowerInvariant(), Path.Combine(Dir, "bin", "archerwindow.exe").ToLowerInvariant() };
             try
             {
                 using (var search = new ManagementObjectSearcher("SELECT ProcessId, ExecutablePath FROM Win32_Process"))
                     foreach (ManagementObject p in search.Get())
                     {
                         var path = p["ExecutablePath"] as string;
-                        if (path == null || !path.ToLowerInvariant().StartsWith(venv)) continue;
-                        job.Say("Stopping the running Archer (" + p["ProcessId"] + ")");
+                        if (path == null || Array.FindIndex(roots, r => path.ToLowerInvariant().StartsWith(r)) < 0) continue;
+                        job.Say("Stopping the running " + Path.GetFileNameWithoutExtension(path) + " (" + p["ProcessId"] + ")");
                         Shell.Capture("taskkill.exe", "/T /F /PID " + p["ProcessId"], 10000);
                     }
             }

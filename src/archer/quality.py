@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections import Counter
 from functools import lru_cache
 from datetime import datetime, timezone
@@ -70,6 +71,45 @@ def site_named(q: str, host: str) -> float:
     return 0.0
 
 
+def destination_evidence(q: str, result) -> float:
+    """Boost an explicitly named site only when the specific destination also matches."""
+    if result.host == "formula1.com":
+        from archer.sources.f1 import official_driver_matches
+
+        if official_driver_matches(q, result.url):
+            return 0.34
+    label = site_label(result.host)
+    query = _name_words(q)
+    for i in range(len(query)):
+        for size in (1, 2, 3):
+            if len(label) < 4 or "".join(query[i:i + size]) != label:
+                continue
+            wanted = set(query[:i] + query[i + size:])
+            path = urlsplit(result.url).path.strip("/")
+            subdomain = result.host.partition("." + label + ".")[0] if "." + label + "." in result.host else ""
+            if not wanted or not (path or subdomain):
+                return 0.0
+            addressed = set(_name_words(f"{subdomain} {path}"))
+            titled = set(_name_words(result.title))
+            if wanted <= addressed | titled:
+                return 0.34 + 0.1 * len(wanted & addressed) / len(wanted)
+            return 0.0
+    return 0.0
+
+
+def _name_words(text: str) -> list[str]:
+    folded = unicodedata.normalize("NFKD", text.casefold()).encode("ascii", "ignore").decode()
+    return ["docs" if word == "documentation" else word for word in re.findall(r"[a-z0-9]+", folded)]
+
+
+def topical_fit(q: str, result) -> float:
+    """Fraction of query words found in the destination identity, excluding snippet boilerplate."""
+    words = set(re.findall(r"[a-z0-9]{2,}", q.casefold()))
+    parts = urlsplit(result.url)
+    destination = set(re.findall(r"[a-z0-9]{2,}", f"{parts.hostname} {parts.path} {result.title}".casefold()))
+    return len(words & destination) / len(words) if words else 0.0
+
+
 def _age_days(date: str, now: datetime) -> float | None:
     if not date:
         return None
@@ -88,7 +128,7 @@ def signals(q: str, results: list, *, now: datetime | None = None) -> list[float
     seen: set[str] = set()
     out = []
     for r in results:
-        adj = min(AGREE_MAX, W_AGREE * max(0, len(r.engines) - 1)) + site_named(q, r.host)
+        adj = min(AGREE_MAX, W_AGREE * max(0, len(r.engines) - 1)) + site_named(q, r.host) + destination_evidence(q, r)
         key = canonical(r.url)
         if key in seen:
             adj += DUP_PENALTY

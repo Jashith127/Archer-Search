@@ -19,7 +19,7 @@ from urllib.parse import parse_qs, quote_plus, urlsplit
 import httpx
 
 from archer.config import settings
-from archer.searxng import Result, SearchResponse, _http_url, _to_result
+from archer.searxng import Result, SearchResponse, _http_url, _to_result, remaining_time
 
 BROWSER_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36")
@@ -36,7 +36,9 @@ CATEGORIES = {
 
 
 class ProviderError(Exception):
-    pass
+    def __init__(self, message: str, response: httpx.Response | None = None):
+        super().__init__(message)
+        self.retry_after = response.headers.get("Retry-After", "") if response is not None else ""
 
 
 def backend() -> str:
@@ -139,7 +141,9 @@ def parse_ddg_html(page: str) -> list[Result]:
 
 async def _ddg_vqd(client: httpx.AsyncClient, q: str) -> str:
     resp = await client.get("https://duckduckgo.com/", params={"q": q, "ia": "web"},
-                            headers={"User-Agent": BROWSER_UA}, timeout=8)
+                            headers={"User-Agent": BROWSER_UA}, timeout=remaining_time(8))
+    if resp.status_code in (202, 429):
+        raise ProviderError(f"DuckDuckGo returned HTTP {resp.status_code}", resp)
     match = _VQD.search(resp.text)
     if not match:
         raise ProviderError("DuckDuckGo didn't return a search token")
@@ -154,15 +158,15 @@ async def duckduckgo(client: httpx.AsyncClient, q: str, category: str, page: int
         if page > 1:
             start = (page - 1) * 10
             data.update({"s": str(start), "dc": str(start + 1), "v": "l", "o": "json", "api": "d.js", "nextParams": ""})
-        resp = await client.post("https://html.duckduckgo.com/html/", data=data, headers=headers, timeout=10)
+        resp = await client.post("https://html.duckduckgo.com/html/", data=data, headers=headers, timeout=remaining_time(10))
         if resp.status_code == 202:
             # DuckDuckGo answers a bot check with 202 and a challenge body rather
             # than a 4xx. Reporting it as "returned HTTP 202" hid the real cause
             # from the rate-limit tracker, so the provider was retried on every
             # subsequent search instead of entering its cooldown.
-            raise ProviderError("DuckDuckGo is bot-checking this computer (HTTP 202)")
+            raise ProviderError("DuckDuckGo is bot-checking this computer (HTTP 202)", resp)
         if resp.status_code != 200:
-            raise ProviderError(f"DuckDuckGo returned HTTP {resp.status_code}")
+            raise ProviderError(f"DuckDuckGo returned HTTP {resp.status_code}", resp)
         if "anomaly-modal" in resp.text or "Unfortunately, bots use DuckDuckGo too" in resp.text:
             raise ProviderError("DuckDuckGo asked for a CAPTCHA; it is rate-limiting this computer")
         return SearchResponse(results=parse_ddg_html(resp.text), provider="duckduckgo")
@@ -175,11 +179,11 @@ async def duckduckgo(client: httpx.AsyncClient, q: str, category: str, page: int
     if page > 1:
         params["s"] = str((page - 1) * 50)
     resp = await client.get(f"https://duckduckgo.com/{endpoint}", params=params,
-                            headers={**headers, "Referer": "https://duckduckgo.com/"}, timeout=10)
+                            headers={**headers, "Referer": "https://duckduckgo.com/"}, timeout=remaining_time(10))
     if resp.status_code == 202:
-        raise ProviderError("DuckDuckGo is bot-checking this computer (HTTP 202)")
+        raise ProviderError("DuckDuckGo is bot-checking this computer (HTTP 202)", resp)
     if resp.status_code != 200:
-        raise ProviderError(f"DuckDuckGo returned HTTP {resp.status_code}")
+        raise ProviderError(f"DuckDuckGo returned HTTP {resp.status_code}", resp)
     items = resp.json().get("results", [])
     results = []
     for raw in items if isinstance(items, list) else []:
@@ -225,11 +229,11 @@ async def brave(client: httpx.AsyncClient, q: str, category: str, page: int) -> 
     else:
         params.update({"count": 20, "offset": min(page - 1, 9)})
     resp = await client.get(f"https://api.search.brave.com/res/v1/{endpoint}/search", params=params,
-                            headers={"X-Subscription-Token": settings.brave_api_key, "Accept": "application/json"}, timeout=10)
+                            headers={"X-Subscription-Token": settings.brave_api_key, "Accept": "application/json"}, timeout=remaining_time(10))
     if resp.status_code in (401, 403):
         raise ProviderError("Brave rejected the API key")
     if resp.status_code == 429:
-        raise ProviderError("Brave's rate limit or monthly credit is used up")
+        raise ProviderError("Brave's rate limit or monthly credit is used up", resp)
     if resp.status_code != 200:
         raise ProviderError(f"Brave returned HTTP {resp.status_code}")
     data = resp.json()
@@ -260,11 +264,11 @@ async def serper(client: httpx.AsyncClient, q: str, category: str, page: int) ->
     endpoint = {"general": "search", "images": "images", "news": "news", "videos": "videos"}[category]
     body = {"q": q, "gl": _country(), "hl": _lang(), "page": page}
     resp = await client.post(f"https://google.serper.dev/{endpoint}", json=body,
-                             headers={"X-API-KEY": settings.serper_api_key}, timeout=10)
+                             headers={"X-API-KEY": settings.serper_api_key}, timeout=remaining_time(10))
     if resp.status_code in (401, 403):
         raise ProviderError("Serper rejected the API key")
     if resp.status_code == 429 or resp.status_code == 400 and "credits" in resp.text.lower():
-        raise ProviderError("Serper's credits are used up")
+        raise ProviderError("Serper's credits are used up", resp)
     if resp.status_code != 200:
         raise ProviderError(f"Serper returned HTTP {resp.status_code}")
     data = resp.json()
@@ -296,11 +300,11 @@ async def google_cse(client: httpx.AsyncClient, q: str, category: str, page: int
         params["lr"] = "lang_" + _lang()
     if category == "images":
         params["searchType"] = "image"
-    resp = await client.get("https://www.googleapis.com/customsearch/v1", params=params, timeout=10)
+    resp = await client.get("https://www.googleapis.com/customsearch/v1", params=params, timeout=remaining_time(10))
     if resp.status_code in (400, 403):
         raise ProviderError("Google rejected the API key or search engine ID")
     if resp.status_code == 429:
-        raise ProviderError("Google's daily query limit is used up")
+        raise ProviderError("Google's daily query limit is used up", resp)
     if resp.status_code != 200:
         raise ProviderError(f"Google returned HTTP {resp.status_code}")
     results = []
@@ -335,7 +339,7 @@ async def search(client: httpx.AsyncClient, name: str, q: str, category: str, pa
     try:
         return await BACKENDS[name](client, q, category, page)
     except ProviderError as exc:
-        return SearchResponse(error=str(exc), provider=name.split(":")[0])
+        return SearchResponse(error=str(exc), provider=name.split(":")[0], retry_after=exc.retry_after)
     except httpx.HTTPError as exc:
         return SearchResponse(error=f"{label} unreachable ({type(exc).__name__})", provider=name.split(":")[0])
     except (ValueError, KeyError, TypeError, AttributeError):

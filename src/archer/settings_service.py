@@ -163,9 +163,12 @@ SPECS = (
     Spec("history_days", "history", "Keep history for", "select", help="Older searches and visits are deleted when Archer starts.",
          options=opts((("30", "30 days"), ("90", "3 months"), ("365", "1 year"), ("0", "Until I clear it")))),
     Spec("semantic_model", "history", "Matching", "select",
-         help="How Archer tells that two searches mean the same thing. The models run on this computer; they download once from Hugging Face.",
+         help="How Archer tells that two searches are about the same thing, for “You found these before”, related searches and ranking. "
+              "It always compares the words and their spelling; a model adds meaning, so the same question worded differently still matches. "
+              "Models download once from Hugging Face and run on this computer, and your searches are never sent anywhere to be matched. "
+              "Until a model is ready, Archer matches on words alone.",
          options=opts((("potion-base-8M", "Small model · 30 MB (recommended)"), ("potion-retrieval-32M", "Retrieval model · 130 MB, closer matches"),
-                       ("ollama", "Ollama embedding model (local)"), ("lexical", "Word matching only · no download")))),
+                       ("ollama", "Your Ollama · an embedding model it serves locally"), ("lexical", "Word matching only · no download")))),
     Spec("ollama_embed_model", "history", "Ollama embedding model", help="Pull it first, e.g. `ollama pull nomic-embed-text`.",
          placeholder="nomic-embed-text", when="semantic_model=ollama"),
 

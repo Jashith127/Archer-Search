@@ -1382,6 +1382,9 @@ async def _panel(client: httpx.AsyncClient, page: dict, guess: dict) -> dict:
         country_tile["flag"] = flag_url(iso)
 
     player = _music_player(entity, kind) if kind == "music" else None
+    music_types = set(_ids(entity, "P31", 20)) if kind == "music" else set()
+    music_form = ("album" if music_types & {"Q482994", "Q208569", "Q169930", "Q2031291"}
+                  else "song" if music_types & {"Q7366", "Q134556", "Q105543609"} else "")
     watch = _watch_data(entity, kind, page["title"]) if kind in ("film", "tv") else None
     if watch and kind == "film" and (release.get("upcoming") or release.get("in_cinemas")):
         # Nothing to stream yet: say when and where it opens instead. A streaming original (distributed by
@@ -1405,6 +1408,8 @@ async def _panel(client: httpx.AsyncClient, page: dict, guess: dict) -> dict:
         "flag": flag,
         "tags": tags,
         "player": player,
+        "music_form": music_form,
+        "music_artist": names("P175", 2) if music_form else "",
         "watch": watch,
         "product": product,
         "game": game,

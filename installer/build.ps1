@@ -1,6 +1,6 @@
 # Builds installer\dist\ArcherSetup.exe with the C# compiler that ships with Windows (.NET Framework 4.x).
 # The exe carries the installer UI, Archer's fonts, WebView2 (its window) and the app itself
-# (src, pyproject.toml, uv.lock).
+# (src, pyproject.toml, uv.lock, and bin/ArcherWindow.exe, the companion's window).
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
 $root = Split-Path -Parent $here
@@ -33,6 +33,12 @@ if (-not (Test-Path (Join-Path $wv2 'lib\net462\Microsoft.Web.WebView2.Core.dll'
 }
 $wv2Lib = 'Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.WinForms.dll' | ForEach-Object { Join-Path $wv2 "lib\net462\$_" }
 
+# The companion's own window, built by window\build.ps1 and shipped in the payload as bin/ArcherWindow.exe
+# (archer.window.host_exe looks there first).
+$window = Join-Path $obj 'ArcherWindow.exe'
+& (Join-Path $root 'window\build.ps1') -Out $window
+if (-not (Test-Path $window)) { throw 'Could not build ArcherWindow.exe' }
+
 # The app payload. Entry names use forward slashes (Compress-Archive in PowerShell 5 writes backslashes).
 $payload = Join-Path $obj 'payload.zip'
 $zip = [System.IO.Compression.ZipFile]::Open($payload, 'Create')
@@ -45,8 +51,9 @@ try {
         $name = $f.FullName.Substring($root.Length + 1).Replace('\', '/')
         [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $f.FullName, $name, 'Optimal') | Out-Null
     }
+    [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $window, 'bin/ArcherWindow.exe', 'Optimal') | Out-Null
 } finally { $zip.Dispose() }
-Write-Host ("Payload: {0} files, {1:N0} KB" -f $files.Count, ((Get-Item $payload).Length / 1KB))
+Write-Host ("Payload: {0} files, {1:N0} KB" -f ($files.Count + 1), ((Get-Item $payload).Length / 1KB))
 
 # Icon from Archer's own generator, so the exe matches the tray and shortcuts.
 $ico = Join-Path $obj 'archer.ico'

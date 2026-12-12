@@ -113,7 +113,7 @@ def headers_for(client):
 
 def test_settings_page_never_contains_full_keys(client):
     html, _ = headers_for(client)
-    assert "Companion" in html and "•••• abcd" in html
+    assert "Archer on this PC" in html and "•••• abcd" in html
     assert "sk-very-secret-value" not in html
     assert "sk-very-secret-value" not in client.get("/api/settings").text
 

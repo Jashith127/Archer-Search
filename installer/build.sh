@@ -37,8 +37,23 @@ fi
 version="$(sed -n 's/^version *= *"\([^"]*\)".*/\1/p' "$root/pyproject.toml" | head -1)"
 printf '%s' "$version" > "$obj/version.txt"
 
+# Icon from Archer's own generator, so the exe matches the tray and shortcuts.
+(cd "$root" && uv run --quiet python -m archer.icon "$obj/archer.ico")
+[ -f "$obj/archer.ico" ] || { echo "Could not generate archer.ico" >&2; exit 1; }
+
+# The companion's own window, as window/build.ps1 builds it, shipped as bin/ArcherWindow.exe.
+wargs=(/nologo /noconfig /nostdlib+ /target:winexe /optimize+ /platform:anycpu /langversion:5
+       "/out:$obj/ArcherWindow.exe" "/win32icon:$obj/archer.ico"
+       "/resource:$obj/version.txt,version.txt" "/resource:$obj/archer.ico,archer.ico")
+for lib in Microsoft.Web.WebView2.Core Microsoft.Web.WebView2.WinForms; do
+    wargs+=("/resource:$wv2/lib/net462/$lib.dll,lib/$lib.dll" "/reference:$wv2/lib/net462/$lib.dll")
+done
+for arch in x64 arm64 x86; do wargs+=("/resource:$wv2/runtimes/win-$arch/native/WebView2Loader.dll,native/$arch/WebView2Loader.dll"); done
+for r in mscorlib System System.Core System.Drawing System.Windows.Forms; do wargs+=("/reference:$fw/$r.dll"); done
+dotnet "$csc" "${wargs[@]}" "$root"/window/src/*.cs
+
 # The app payload: the same files as build.ps1, forward-slash entry names, best compression.
-(cd "$root" && uv run --quiet python - "$obj/payload.zip" <<'EOF'
+(cd "$root" && uv run --quiet python - "$obj/payload.zip" "$obj/ArcherWindow.exe" <<'EOF'
 import pathlib, sys, zipfile
 root = pathlib.Path(".")
 files = [root / f for f in ("pyproject.toml", "uv.lock", ".python-version", "README.md", ".env.example", "scripts/uninstall.ps1")]
@@ -46,13 +61,10 @@ files += sorted(p for p in (root / "src").rglob("*") if p.is_file() and "__pycac
 with zipfile.ZipFile(sys.argv[1], "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
     for f in files:
         z.write(f, f.as_posix())
-print(f"Payload: {len(files)} files, {pathlib.Path(sys.argv[1]).stat().st_size // 1024:,} KB")
+    z.write(sys.argv[2], "bin/ArcherWindow.exe")
+print(f"Payload: {len(files) + 1} files, {pathlib.Path(sys.argv[1]).stat().st_size // 1024:,} KB")
 EOF
 )
-
-# Icon from Archer's own generator, so the exe matches the tray and shortcuts.
-(cd "$root" && uv run --quiet python -m archer.icon "$obj/archer.ico")
-[ -f "$obj/archer.ico" ] || { echo "Could not generate archer.ico" >&2; exit 1; }
 
 args=(/nologo /noconfig /nostdlib+ /target:winexe /optimize+ /platform:anycpu /langversion:5
       "/out:$dist/ArcherSetup.exe" "/win32icon:$obj/archer.ico"

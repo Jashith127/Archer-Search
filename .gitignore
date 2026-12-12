@@ -10,3 +10,7 @@ installer/obj/
 installer/dist/
 .build-cache/
 installer/.refs/
+window/obj/
+window/dist/
+/bin/
+.taste-skill/

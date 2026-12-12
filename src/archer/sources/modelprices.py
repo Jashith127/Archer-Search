@@ -55,6 +55,10 @@ def key(name: str) -> tuple:
     return tuple(sorted(t for t in _TOKEN.findall(base) if t not in _NOISE))
 
 
+def exact_key(name: str) -> tuple:
+    return ("exact", *re.findall(r"[a-z]+|\d+", name.casefold()))
+
+
 def _parse(blob: bytes) -> dict[tuple, Price]:
     table: dict[tuple, Price] = {}
     for m in json.loads(blob)["data"]:
@@ -70,7 +74,9 @@ def _parse(blob: bytes) -> dict[tuple, Price]:
         if price.input <= 0 and price.output <= 0:
             continue
         # The listing is newest first, so the current price of a name wins over older snapshots.
-        for k in {key(m.get("name") or ""), key(m["id"].split("/")[-1])}:
+        display = m.get("name") or ""
+        ident = m["id"].split("/")[-1]
+        for k in {key(display), key(ident), exact_key(ident), exact_key(display.split(": ", 1)[-1])}:
             if k:
                 table.setdefault(k, price)
     return table
@@ -115,6 +121,12 @@ async def ensure(client: httpx.AsyncClient, wait: float = 3) -> dict[tuple, Pric
 
 def lookup(table: dict[tuple, Price], name: str) -> Price | None:
     return table.get(key(name)) if table else None
+
+
+def exact_price(name: str) -> Price | None:
+    """A cached public listing for the stated version, including date suffixes."""
+    cached_price(name)  # populate the local table without refreshing it
+    return (_table or {}).get(exact_key(name))
 
 
 def cached_price(model: str) -> Price | None:

@@ -138,6 +138,10 @@ def reply(request: httpx.Request) -> httpx.Response:
             return httpx.Response(200, json={"results": [
                 {"url": f"https://example.com/still-{i}", "title": f"Skins poster {i}", "img_src": f"{ART}tall-{i}.jpg",
                  "resolution": "600 x 2100", "engine": "fixture"} for i in range(4)], "suggestions": []})
+        return httpx.Response(200, json={"results": [
+            {"url": f"https://example.com/page-{i}", "title": f"Fixture web result {i + 1}",
+             "content": "A web result, so the order of results and cast grids can be checked.", "engine": "fixture"}
+            for i in range(5)], "suggestions": []})
         return httpx.Response(200, json={"results": [], "suggestions": []})
     return httpx.Response(404)
 

@@ -1,3 +1,4 @@
+{% from "macros.html" import subject_icon %}
 {# Where to watch, for the user's country. Live (TMDB/JustWatch) when TMDB_API_KEY is set;
    otherwise Wikidata's streaming IDs, which name a service but can't confirm your country.
    A film that isn't out yet, or is in its first weeks in cinemas, gets when and where it opens instead:
@@ -15,7 +16,7 @@
   {% if not r.upcoming %}<p class="release-when"><strong>Out since {{ r.text }}</strong><span>{{ 'Opened today' if r.days == 0 else 'Opened ' ~ (-r.days) ~ ' day' ~ ('' if r.days == -1 else 's') ~ ' ago' }}</span></p>{% endif %}
   {% if r.service %}
   <div class="watch-services">
-    <a class="watch-service" href="{{ r.service.url }}"><span class="watch-service-icon{% if r.service.color %} is-brand{% endif %}"{% if r.service.color %} style="--brand: {{ r.service.color }}"{% endif %}>{% if r.service.mark %}<svg><use href="#b-{{ r.service.mark }}"/></svg>{% else %}<b>{{ r.service.name[:1] }}</b>{% endif %}</span><span><strong>{{ r.service.name }}</strong><small>{{ 'Open the title page' if r.upcoming else 'Streaming now' }}</small></span><svg class="tab-ext"><use href="#i-ext"/></svg></a>
+    <a class="watch-service" href="{{ r.service.url }}"><span class="watch-service-icon{% if r.service.color %} is-brand{% endif %}"{% if r.service.color %} style="--brand: {{ r.service.color }}"{% endif %}>{% if r.service.mark %}<svg><use href="#b-{{ r.service.mark }}"/></svg>{% else %}{{ subject_icon(r.service.name) }}{% endif %}</span><span><strong>{{ r.service.name }}</strong><small>{{ 'Open the title page' if r.upcoming else 'Streaming now' }}</small></span><svg class="tab-ext"><use href="#i-ext"/></svg></a>
   </div>
   {% else %}
   {% if r.tickets.sites %}
@@ -47,7 +48,7 @@
     {% if w.services %}
     <p class="watch-note">Found in the title's listings. Check current availability in {{ w.country_name }}.</p>
     <div class="watch-services">
-      {% for s in w.services %}<a class="watch-service" href="{{ s.url }}"><span class="watch-service-icon{% if s.color %} is-brand{% endif %}"{% if s.color %} style="--brand: {{ s.color }}"{% endif %}>{% if s.mark %}<svg><use href="#b-{{ s.mark }}"/></svg>{% elif s.color %}<b>{{ s.name[:1] }}</b>{% else %}<svg><use href="#u-tv"/></svg>{% endif %}</span><span><strong>{{ s.name }}</strong><small>Open service</small></span><svg class="tab-ext"><use href="#i-ext"/></svg></a>{% endfor %}
+      {% for s in w.services %}<a class="watch-service" href="{{ s.url }}"><span class="watch-service-icon{% if s.color %} is-brand{% endif %}"{% if s.color %} style="--brand: {{ s.color }}"{% endif %}>{% if s.mark %}<svg><use href="#b-{{ s.mark }}"/></svg>{% elif s.color %}{{ subject_icon(s.name) }}{% else %}<svg><use href="#u-tv"/></svg>{% endif %}</span><span><strong>{{ s.name }}</strong><small>Open service</small></span><svg class="tab-ext"><use href="#i-ext"/></svg></a>{% endfor %}
     </div>
     {% else %}
     <p class="watch-note">No streaming listings on Wikidata for this title.</p>

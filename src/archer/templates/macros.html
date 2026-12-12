@@ -1,8 +1,12 @@
-{# Site badge: the real favicon (proxied through /api/favicon) over a lettered fallback. #}
+{# Site badge: the real favicon (proxied through /api/favicon) over a graphical subject mark. #}
 {# `cached` shows an icon only if Archer already has it, so the page never triggers a lookup. #}
-{% macro site_badge(host, cached=False) -%}
-{% set name = host|site_name %}
-<span class="badge" style="--h: {{ name|hue }}">{{ (name[:1] or "?")|upper }}<img class="badge-icon" src="/api/favicon/{{ host }}{% if cached %}?cached=1{% endif %}" alt="" loading="lazy"></span>
+{% macro subject_icon(subject) -%}
+<span class="subject-icon" aria-hidden="true" style="--h: {{ subject|hue }}">{% for lit in subject|subject_dots %}<i{% if lit %} class="is-lit"{% endif %}></i>{% endfor %}</span>
+{%- endmacro %}
+
+{% macro site_badge(host, subject="", cached=False) -%}
+{% set name = subject or host|site_name %}
+<span class="badge" aria-hidden="true" style="--h: {{ name|hue }}">{{ subject_icon(name) }}<img class="badge-icon" src="/api/favicon/{{ host }}{% if cached %}?cached=1{% endif %}" alt="" loading="lazy"></span>
 {%- endmacro %}
 
 {# Type badge that opens every hero card: icon + kind, with optional context. #}
@@ -33,7 +37,7 @@
   {% if f.sub %}<span class="tile-sub">{{ f.sub }}</span>{% endif %}
   {%- elif f.shape == "people" %}
   <span class="fact-people">
-    {%- for p in f.people %}<a class="fact-person" href="/search?q={{ p.name|qs }}"><span class="monogram" style="--h: {{ p.hue }}" aria-hidden="true">{{ p.initials }}</span><span class="fact-person-name">{{ p.name }}</span></a>{% endfor -%}
+    {%- for p in f.people %}<a class="fact-person" href="/search?q={{ p.name|qs }}"><span class="monogram" style="--h: {{ p.hue }}" aria-hidden="true">{{ subject_icon(p.name) }}</span><span class="fact-person-name">{{ p.name }}</span></a>{% endfor -%}
     {%- if f.more %}<span class="fact-more">+{{ f.more }} more</span>{% endif -%}
   </span>
   {% if f.sub %}<span class="tile-sub">{{ f.sub }}</span>{% endif %}
@@ -151,7 +155,7 @@
 <article class="result" data-result>
   <div class="result-main">
     <a class="result-site" href="{{ r.url }}">
-      {{ site_badge(r.host) }}
+      {{ site_badge(r.host, r.title) }}
       <span class="result-site-text">
         <span class="result-host">{{ r.host|site_name }}</span>
         <span class="result-crumbs">{{ r.host }}{% for c in r.crumbs %} › {{ c|truncate(28, True, "…") }}{% endfor %}</span>

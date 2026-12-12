@@ -35,6 +35,49 @@ document.addEventListener("DOMContentLoaded", () => {
     node.append(...children);
     return node;
   };
+
+  // ------------------------------------------------------- the window itself
+  // In ArcherWindow (window/src/Window.cs) the page is the whole window. The host marks <html> with
+  // is-hosted before the page's first paint, and the header becomes the title bar through CSS
+  // (app-region: drag), so moving, Snap, double-click to maximise and the system menu are Windows'
+  // own. The page draws minimise, maximise and close, and a grip along the top edge, which has no
+  // native border. In a browser none of this runs.
+  const host = window.chrome?.webview || null;
+  const scroller = $("[data-scroller]");
+  const toTop = () => { scroller?.scrollTo(0, 0); scrollTo(0, 0); };
+
+  const becomeWindow = () => {
+    const root = document.documentElement;
+    const tell = text => host.postMessage(text);
+    root.classList.add("is-hosted");
+    for (const button of $$("[data-winctl-act]")) {
+      button.addEventListener("click", () => tell(button.dataset.winctlAct));
+    }
+    const maxButton = $('[data-winctl-act="maximize"]');
+    host.addEventListener("message", event => {
+      const win = event.data?.window;
+      if (!win) return;
+      root.classList.toggle("is-max", win.maximized);
+      root.classList.toggle("is-inactive", !win.active);
+      const label = win.maximized ? "Restore" : "Maximise";
+      $("use", maxButton)?.setAttribute("href", win.maximized ? "#c-win-restore" : "#c-win-max");
+      maxButton?.setAttribute("aria-label", label);
+      if (maxButton) maxButton.title = label;
+    });
+    // The window's top edge sits inside the page, so the page hands a press there to Windows' own
+    // resize loop. The other edges are native borders outside the page.
+    for (const [edge, name] of [["n", "top"], ["nw", "topleft"], ["ne", "topright"]]) {
+      const grip = el("div", { className: `winedge winedge--${edge}` });
+      grip.setAttribute("aria-hidden", "true");
+      grip.addEventListener("pointerdown", event => {
+        if (event.button !== 0) return;
+        event.preventDefault();
+        tell("resize:" + name);
+      });
+      document.body.append(grip);
+    }
+  };
+  if (host) becomeWindow();
   const fieldState = name => state.fields.find(f => f.name === name) || {};
   // OpenAI and Claude can run on the person's own plan ("openai:account") or an API key.
   const PLAN_PROVIDERS = ["openai", "anthropic"];
@@ -44,7 +87,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   // Logos come through Archer's favicon proxy; a miss shows the provider's initial instead.
   for (const img of $$("img[data-logo]")) {
-    const fail = () => { img.closest(".c-logo")?.classList.add("is-letter"); img.remove(); };
+    const fail = () => { img.closest(".c-logo")?.classList.add("is-blank"); img.remove(); };
     img.addEventListener("error", fail);
     if (img.complete && !img.naturalWidth) fail();
   }
@@ -143,7 +186,7 @@ document.addEventListener("DOMContentLoaded", () => {
       title.textContent = text || (name === "home_location" ? "No home set" : title.textContent);
       title.classList.toggle("is-empty", !text);
     }
-    const auto = $("[data-autostart]:not([data-autostart-setup])"), startupTitle = $("#h-startup");
+    const auto = $("[data-autostart]:not([data-autostart-setup])"), startupTitle = $("[data-startup-state]");
     if (auto && startupTitle) startupTitle.textContent = auto.checked ? "Starts with Windows" : "Starts when you open it";
     for (const line of $$("[data-timeline]")) {
       const delay = Number(current("startup_delay") || 0);
@@ -755,30 +798,31 @@ document.addEventListener("DOMContentLoaded", () => {
         chip.className = "c-state" + (tone ? " is-" + tone : "");
       }
       const dot = $(`[data-nav-dot="${name}"]`);
-      if (dot) dot.className = "c-nav-dot" + (tone === "warn" ? " is-warn" : "");
+      if (dot) { dot.className = "c-nav-dot" + (tone === "warn" ? " is-warn" : ""); dot.textContent = tone === "warn" ? "Set up" : ""; }
+      $(`[data-hop-link="${name}"]`)?.classList.toggle("is-on", tone === "ok");
     };
+    const plain = text => (text || "").replace(/,? in Archer's settings \(AI\)/, "");
     paint("search", p.search.label,
-      !p.search.ready ? p.search.missing : p.search.fallback && p.search.id !== "duckduckgo" ? "Falls back to DuckDuckGo if it fails" : "Ready",
+      !p.search.ready ? plain(p.search.missing) : p.search.fallback && p.search.id !== "duckduckgo" ? "DuckDuckGo if it fails" : "No fallback needed",
       p.search.ready ? "Ready" : "Needs setup", p.search.ready ? "ok" : "warn");
     paint("ai", p.ai.label + (p.ai.model ? " · " + p.ai.model : ""),
-      !p.ai.ready ? p.ai.missing : !state.ai.consent ? "Ready · turned off until you enable it"
+      !p.ai.ready ? plain(p.ai.missing) : !state.ai.consent ? "Turned off until you enable it"
         : state.ai.mode === "balanced" ? "Balanced answers on" : "Answers when you ask",
       !p.ai.ready ? "Needs setup" : state.ai.consent ? "On" : "Off", !p.ai.ready ? "warn" : state.ai.consent ? "ok" : "");
     const on = Boolean(state.autostart?.enabled);
     paint("startup", on ? "Starts with Windows" : "Starts when you open it",
       on ? "Search works as soon as you sign in" : "Turn on Start with Windows so searches always work", on ? "On" : "Off", on ? "ok" : "");
   }
-  // Home opens like Archer's home page: a greeting, then what needs a look, in grey.
+  // Home's line under the title: what still needs the owner, in words, or that nothing does.
   function renderGreeting() {
-    const hello = $("[data-greeting]"), status = $("[data-greet-status]");
-    if (!hello) return;
-    const hour = new Date().getHours();
-    hello.textContent = hour < 5 ? "Good night." : hour < 12 ? "Good morning." : hour < 18 ? "Good afternoon." : "Good evening.";
+    const status = $("[data-greet-status]");
+    if (!status) return;
     const p = state.providers, todo = [];
-    if (!p.search.ready) todo.push("search");
-    if (!p.ai.ready && state.ai.consent) todo.push("AI");
-    if (state.autostart?.available && !state.autostart.enabled) todo.push("startup");
-    status.textContent = !todo.length ? "Archer is running and set up." : `Archer is running. ${todo.join(" and ").replace(/^./, c => c.toUpperCase())} could use a look.`;
+    const plain = text => (text || "").replace(/,? in Archer's settings \(AI\)/, "").replace(/\.?$/, ".");
+    if (!p.search.ready) todo.push("Search: " + plain(p.search.missing));
+    if (!p.ai.ready) todo.push("AI answers: " + plain(p.ai.missing));
+    if (state.autostart?.available && !state.autostart.enabled) todo.push("Archer won't start with Windows.");
+    status.textContent = todo.length ? todo.join(" ") : `Set up and running. Searches go to ${p.search.label}.`;
   }
   function renderState() {
     renderGreeting();
@@ -790,7 +834,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const note = $("[data-usage-note]", box);
       if (usage.error) { note.textContent = usage.error; continue; }
       const usd = Number(usage.usd || 0), tokens = Number(usage.tokens || 0);
-      $("[data-usage-usd]", box).replaceChildren(document.createTextNode(usage.priced ? "$" + usd.toFixed(usd < 1 ? 4 : 2) : "—"),
+      $("[data-usage-usd]", box).replaceChildren(document.createTextNode(usage.priced ? "$" + usd.toFixed(2) : "–"),
         el("small", { textContent: " of $" + Number(usage.usd_limit).toFixed(2) }));
       $("[data-usage-tokens]", box).replaceChildren(document.createTextNode(tokens.toLocaleString()),
         el("small", { textContent: " of " + Number(usage.token_limit).toLocaleString() }));
@@ -801,7 +845,7 @@ document.addEventListener("DOMContentLoaded", () => {
       };
       bar("[data-usage-usd-bar]", usage.priced ? usd / usage.usd_limit : 0);
       bar("[data-usage-tokens-bar]", tokens / usage.token_limit);
-      note.textContent = (usage.priced ? "" : "This model's price is unknown, so only the token cap applies. ") + "Totals reset at 00:00 UTC.";
+      note.textContent = usage.priced ? "" : "This model's price is unknown, so only the token cap applies.";
     }
     const banner = $("[data-restart-banner]");
     if (banner) {
@@ -907,11 +951,95 @@ document.addEventListener("DOMContentLoaded", () => {
         link.setAttribute("aria-current", String(on));
         link.classList.toggle("is-active", on);
       });
-      scrollTo(0, 0);
+      toTop();
     };
     addEventListener("hashchange", show);
-    addEventListener("scroll", () => toolbar?.classList.toggle("is-scrolled", scrollY > 4), { passive: true });
+    settingsSearch(show);
+    (host && scroller ? scroller : window).addEventListener("scroll", () => {
+      toolbar?.classList.toggle("is-scrolled", (host && scroller ? scroller.scrollTop : scrollY) > 4);
+    }, { passive: true });
     show();
+  }
+
+  // ------------------------------------------------------- search settings
+  // The top bar's field finds a setting by its name, its help or its section, across every pane.
+  // A match opens its pane, unfolds an "Advanced" group if it sits in one, and outlines the row.
+  function settingsSearch(show) {
+    const box = $("[data-find]");
+    if (!box) return;
+    const input = $("[data-find-input]", box), list = $("[data-find-list]", box);
+    const fold = text => (text || "").toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ").trim();
+    const entries = [];
+    for (const pane of $$("[data-pane]")) {
+      const where = $("h1", pane)?.textContent.trim() || "";
+      for (const sec of $$(".c-sec", pane)) {
+        const title = $(".c-sec-head h2", sec)?.textContent.trim() || "";
+        entries.push({ pane, node: sec, name: title, where, text: fold(`${title} ${$(".c-sec-head p", sec)?.textContent || ""} ${where}`), weight: 1 });
+        for (const row of $$(".c-row", sec)) {
+          const name = $(".c-label label, .c-label-text", row)?.textContent.replace(/Edited$/, "").trim();
+          if (!name) continue;
+          const help = $$(".c-label p", row).map(p => p.textContent).join(" ");
+          entries.push({ pane, node: row, name, where: `${where} · ${title}`, text: fold(`${name} ${help} ${title} ${where}`), weight: 2 });
+        }
+      }
+    }
+    let shown = [], index = 0;
+    const visible = entry => !entry.node.closest("[hidden]:not([data-pane])");
+    const close = () => { list.hidden = true; input.setAttribute("aria-expanded", "false"); input.removeAttribute("aria-activedescendant"); };
+    const mark = () => {
+      $$("li", list).forEach((li, i) => li.setAttribute("aria-selected", String(i === index)));
+      const on = $$("li", list)[index];
+      if (on?.id) { input.setAttribute("aria-activedescendant", on.id); on.scrollIntoView({ block: "nearest" }); }
+    };
+    const go = entry => {
+      close();
+      input.value = "";
+      const reveal = () => {
+        const details = entry.node.closest("details");
+        if (details) details.open = true;
+        entry.node.scrollIntoView({ block: "center" });
+        entry.node.classList.remove("is-fading");
+        entry.node.classList.add("is-found");
+        setTimeout(() => entry.node.classList.add("is-fading"), 1400);
+        setTimeout(() => entry.node.classList.remove("is-found", "is-fading"), 2100);
+        ($("input:not([type=hidden]), select, button", entry.node) || input).focus({ preventScroll: true });
+      };
+      const id = entry.pane.dataset.pane;
+      if ((location.hash || "#overview").slice(1).split("/")[0] !== id) { location.hash = id; show(); }
+      requestAnimationFrame(reveal);
+    };
+    const render = () => {
+      const terms = fold(input.value).split(" ").filter(Boolean);
+      if (!terms.length) { close(); return; }
+      shown = entries.filter(e => visible(e) && terms.every(t => e.text.includes(t)))
+        .map(e => ({ e, score: (fold(e.name).startsWith(terms[0]) ? 4 : 0) + (terms.every(t => fold(e.name).includes(t)) ? 2 : 0) + e.weight }))
+        .sort((a, b) => b.score - a.score).slice(0, 8).map(x => x.e);
+      index = 0;
+      list.replaceChildren(...(shown.length
+        ? shown.map((entry, i) => {
+          const li = el("li", { id: `c-find-${i}`, role: "option" }, el("b", { textContent: entry.name }), el("span", { textContent: entry.where }));
+          li.addEventListener("mousedown", event => { event.preventDefault(); go(entry); });
+          return li;
+        })
+        : [el("li", { className: "is-empty", textContent: `No setting matches “${input.value.trim()}”` })]));
+      list.hidden = false;
+      input.setAttribute("aria-expanded", "true");
+      mark();
+    };
+    input.addEventListener("input", render);
+    input.addEventListener("focus", () => { if (input.value.trim()) render(); });
+    input.addEventListener("blur", close);
+    input.addEventListener("keydown", event => {
+      if (event.key === "Escape") { if (!list.hidden) close(); else input.blur(); event.preventDefault(); return; }
+      if (list.hidden || !shown.length) return;
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        index = (index + (event.key === "ArrowDown" ? 1 : shown.length - 1)) % shown.length;
+        mark(); event.preventDefault();
+      } else if (event.key === "Enter") { go(shown[index]); event.preventDefault(); }
+    });
+    addEventListener("keydown", event => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") { input.focus(); input.select(); event.preventDefault(); }
+    });
   }
 
   // ------------------------------------------------------------ setup wizard
@@ -950,7 +1078,7 @@ document.addEventListener("DOMContentLoaded", () => {
       say("");
       applyWhen();
       enter(key);
-      scrollTo(0, 0);
+      toTop();
     };
 
     // Suggestions for a first run: only for settings that are still Archer's defaults.

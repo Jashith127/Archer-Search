@@ -5,6 +5,7 @@ Settings are read from and saved to a temporary .env, and setup progress, AI pre
 a temporary folder, so the real .env, keys and data folder are never touched. "Start with Windows" is
 simulated in memory instead of writing the registry. Archer's defaults apply, as on a new install.
 """
+import os
 import sys
 import tempfile
 from pathlib import Path
@@ -37,4 +38,5 @@ app.state.settings_service = SettingsService(env, live=settings)
 
 if __name__ == "__main__":
     print(f"Throwaway settings in {folder}")
-    uvicorn.run(app, host="127.0.0.1", port=4790, access_log=False)
+    # ARCHER_FIXTURE_PORT runs a second copy beside one already on 4790.
+    uvicorn.run(app, host="127.0.0.1", port=int(os.environ.get("ARCHER_FIXTURE_PORT", "4790")), access_log=False)

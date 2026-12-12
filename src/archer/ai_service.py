@@ -17,12 +17,13 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from typing import Literal
 
 from archer import visuals
+from archer.searxng import research_search
 from archer.ai_budget import Budget
 from archer.ai_provider import AIError, Provider, readiness, resolve
 from archer.ai_tools import Toolbox, schemas
 from archer.evidence import (from_view, now, add, product_facts, public_url,
                              sent_ids, snippet_only, preview)
-from archer.sources import products
+from archer.sources import aimodels, modelprices, products
 from archer.fetcher import PageReader
 
 
@@ -71,8 +72,10 @@ months old ("as of March 2026").
 FIRST decide what the reader needs. Classify the question silently: quick fact, explanation, how-to,
 comparison, recommendation, overview, current event, or media request. Then shape the answer:
 quick fact -> summary (+ facts if there are key figures); explanation -> summary + titled sections
-building the mechanism step by step; how-to -> summary + steps (+ a warning callout for a real
-pitfall); comparison -> summary naming the deciding difference + table; recommendation -> summary +
+building the mechanism step by step; how-to -> immediate action in the summary, then only the
+necessary cited steps. Bold the exact effect, menu or control using **bold** when the source
+names it. Treat terse searches for a technique in an app as procedures. Use a table in a
+comparison only when it makes like-for-like findings easier to scan; recommendation -> summary +
 inference with explicit conditions ("If you mainly X, choose A"); overview -> summary + what it is,
 how it works / key features, practical uses, availability and tradeoffs where evidenced; current
 event -> summary with dates, then what is confirmed vs reported; product (one specific model, and the
@@ -83,6 +86,13 @@ alternatives or where to buy (cite the store listing). Name prices with their st
 With two or more product cards (a comparison), add a table with one column per product (price, the specs
 both cards or their listings give, expert score) and say which to pick for whom; "role":"used" offers are
 second-hand prices, never a product's new price.
+
+For versioned AI model comparisons, keep the exact version strings from the question. Cover coding,
+value and benchmark evidence separately. Cite each concrete conclusion. Compare input, output and
+cached rates separately in the same currency and token unit. Compare scores only for the same
+benchmark version, metric and comparable test conditions. Name the missing version, price or
+condition if evidence is incomplete. Never borrow a sibling model's measurement. If a short query has
+multiple plausible readings represented in the evidence, label each and answer each briefly.
 
 BLOCKS. Schema: {"kind":..., "heading":"optional", "text":"plain text", "citations":["S1"]}.
 - summary: ALWAYS the first block. One or two sentences, at most about 45 words, that directly answer
@@ -132,7 +142,12 @@ seamless, robust, delve, boasts, nestled, in today's world). Use commas, colons 
 never em dashes. Contractions are fine.
 HIGHLIGHTS. Wrap the single most decision-relevant phrase of a block in ==double equals== (e.g.
 "lasts ==about two days==") so it catches the eye; at most 3 per answer, never whole sentences.
-Use **bold** sparingly for terms being defined or list-item leads. Never markdown links or URLs.
+Use **bold** sparingly for terms being defined or list-item leads. No other markdown: no single
+asterisks or underscores around titles, no links or URLs. Source ids go only in "citations", never
+inside text.
+LISTS. When asked for a set (episodes, tracks, models, steps), assemble it from every source that
+holds part of it, citing each item's source; never stop at one source's partial list while another
+source covers the missing entries.
 
 GROUNDING. Every factual block, list item, fact and table cell MUST cite evidence source IDs. Never
 invent IDs, links, numbers, dates, availability, ratings or reviews. Each source carries
@@ -215,7 +230,7 @@ TURN_CHARS = 700  # characters kept from each earlier answer
 # previously-saved answer unrepresentative. Entries saved by an older version
 # are ignored rather than replayed, so new behaviour is never masked by a stale
 # cached answer.
-ANSWER_CACHE_VERSION = 3
+ANSWER_CACHE_VERSION = 4
 
 # D-C. Retrieval and planning are bounded by a wall-clock budget. Answer generation
 # is deliberately NOT inside this budget: once Archer starts writing an answer it
@@ -233,7 +248,7 @@ COMPACT_READS = 4
 RESEARCH_READS = 5
 # Searches Balanced may add, with no model call, when the page's results don't cover the question
 # (see covered()). The free engines rate-limit quickly, so it stays small.
-COMPACT_SEARCHES = 2
+COMPACT_SEARCHES = 1
 # Wall-clock cap on Balanced's gap search plus its reads, inside the retrieval budget: past it the
 # answer is written from what has arrived rather than the whole run timing out.
 GAP_SECONDS = 4.0
@@ -279,7 +294,8 @@ def eligible(view):
     if view.tab != "all" or view.page != 1:
         return False
     q = view.q.lower()
-    task = bool(re.search(r"\b(compare|versus|vs|why|should|difference|tradeoffs|recommend|best .* for)\b", q))
+    task = bool(re.search(r"\b(compare|versus|vs|why|should|difference|tradeoffs|recommend|best .* for)\b", q)
+                or procedure(q) or re.fullmatch(r"[\w -]+ speed", q))
     if view.hero and view.hero.kind not in ("answer",):
         return task and view.query.kind in ("general", "question", "howto")
     return task or view.query.kind in ("question", "howto")
@@ -518,7 +534,7 @@ class AIService:
         """A product search opens AI Mode with its product card, refreshed with a price and a review search.
         A comparison ("iPhone 16 vs iPhone 17") gets a card, listings and reviews for every product it names."""
         sid = next((k for k, card in run.ui.items() if card["kind"] == "product"), None)
-        sides = products.comparison_sides(run.question)
+        sides = [] if model_comparison(run.question) else products.comparison_sides(run.question)
         if not sid and not sides and (subject := products.buy_subject(run.question)):
             # "Is the Pixel 10 worth buying?" gets the same card a product search would: home-country prices
             # and review scores, so the verdict isn't left to whichever market the web results happen to quote.
@@ -598,10 +614,11 @@ class AIService:
                 for warning in run.snapshot.warnings:
                     run.emit("notice", {"text": warning})
                 run.emit("status", {"stage": "gathering", "text": "Gathering the evidence"})
+                comparison_catalogs(run.evidence, run.question)
                 if run.depth == "research" and not selected:
                     await self.product_card(run, toolbox)
                 if not run.snapshot.query and not run.history:
-                    response = await self.searx.search(run.question)
+                    response = await research_search(self.searx, run.question)
                     for result in response.results[:10]:
                         add(run.evidence, result.title, result.url, result.content or result.title,
                             engines=result.engines, published=result.date, thumbnail=public_url(result.thumbnail))
@@ -745,7 +762,10 @@ class AIService:
                     run.emit("status", {"stage": "reading", "text": "Reading the source pages"})
                     await toolbox.read([e.id for e in ranked_evidence(run.evidence, run.question)
                         if e.kind in ("excerpt", "discussion")][:COMPACT_READS], maximum=COMPACT_READS)
-                    if not covered(run.evidence, run.question) and toolbox.searches < COMPACT_SEARCHES:
+                    # A terse follow-up names something the earlier sources were never fetched for, and its
+                    # own words are too few to judge coverage by: search for it with the subject.
+                    asked = standalone(run.question, run.subject) if getattr(run, "parent", "") else run.question
+                    if (asked != run.question or not covered(run.evidence, run.question)) and toolbox.searches < COMPACT_SEARCHES:
                         # The page's results don't carry the question (a follow-up, a narrow detail, something
                         # newer than the results): search for it, as an answer engine would, instead of
                         # answering around the gap.
@@ -753,7 +773,7 @@ class AIService:
                         try:
                             async with asyncio.timeout(GAP_SECONDS):
                                 found = await self.gap_search(run, toolbox)
-                                await toolbox.read([e.id for e in ranked_evidence(found, run.question)
+                                await toolbox.read([e.id for e in ranked_evidence(found, asked)
                                     if e.kind in ("excerpt", "discussion")][:2], maximum=COMPACT_READS + 2)
                         except TimeoutError:
                             pass  # answer from what arrived
@@ -903,7 +923,7 @@ class AIService:
             return
         toolbox.searches += 1
         try:
-            response = await self.searx.search(run.question, "general", 1)
+            response = await research_search(self.searx, run.question)
         except (httpx.HTTPError, OSError, ValueError):
             return
         for result in response.results[:6]:
@@ -918,14 +938,16 @@ class AIService:
         Runs in parallel and adds results in query order (so source ids don't depend on which engine
         answered first). Returns the new evidence. Failures are non-fatal.
         """
-        jobs = gap_queries(run.question, run.snapshot.query, datetime.now().year)
+        missing = comparison_gap(run.evidence, run.question)
+        asked = standalone(run.question, run.subject) if getattr(run, "parent", "") else run.question
+        jobs = [(missing, 1)] if missing else gap_queries(asked, run.snapshot.query, datetime.now().year)
         jobs = jobs[:max(0, COMPACT_SEARCHES - toolbox.searches)]
         if not jobs:
             return []
         toolbox.searches += len(jobs)
         async def one(query, page):
             try:
-                return await self.searx.search(query, "general", page)
+                return await research_search(self.searx, query, "general", page)
             except (httpx.HTTPError, OSError, ValueError):
                 return None
         before = len(run.evidence)
@@ -1073,6 +1095,29 @@ def store_listing(card, label):
     return next((o["url"] for o in offers if o.get("store") and o["store"].lower() in low and o.get("url")), "")
 
 
+_INLINE_IDS = re.compile(r"[ \t]*\[\s*S\d+(?:\.\d+)?(?:\s*[,;&]\s*S?\d+(?:\.\d+)?)*\s*\]")
+
+
+def _lift_ids(node, known):
+    """Models type "[S10]" into prose despite the citations field, and the page draws a chip for each
+    citation already. Take the ids out of the text, keeping any the block or item forgot to list."""
+    if isinstance(node, list):
+        return [_lift_ids(item, known) for item in node]
+    if not isinstance(node, dict):
+        return node
+    out, found = {}, []
+    for key, value in node.items():
+        if key in ("text", "heading", "label", "value") and isinstance(value, str):
+            found += [ident for mark in _INLINE_IDS.findall(value) for ident in re.findall(r"S\d+", mark)]
+            out[key] = _INLINE_IDS.sub("", value)
+        else:
+            out[key] = _lift_ids(value, known)
+    listed = out.get("citations") or []
+    if isinstance(listed, list) and found:
+        out["citations"] = (listed + [i for i in dict.fromkeys(found) if i in known and i not in listed])[:max(6, len(listed))]
+    return out
+
+
 def validate_block(raw, evidence, first=False, allowed=None):
     """Validate and normalize one answer block against the evidence the model was
     actually shown.
@@ -1086,9 +1131,9 @@ def validate_block(raw, evidence, first=False, allowed=None):
     `accept()` drops that one block and keeps the rest of the answer. Anything else
     is an integrity failure that stops the answer.
     """
-    block = Block.model_validate(raw)
-    block.basis = ""
     known = set(allowed) if allowed is not None else {e.id for e in evidence}
+    block = Block.model_validate(_lift_ids(raw, known))
+    block.basis = ""
     if block.kind == "inference":
         # The UI labels it "Archer's take"; a model that writes the label too doubles it.
         block.text = re.sub(r"^\s*(?:\*\*)?archer'?s take(?:\*\*)?\s*[:.\-]\s*", "", block.text, flags=re.I)
@@ -1336,6 +1381,65 @@ def needs_planning(question, followup=False, selected=False):
         r"\b(compare|versus|vs|best|recommend|should|choose|loan|emi|repay|calculate|convert|nearby|near me|cafes?|restaurants?|watch|stream|fix|troubleshoot|latest|current|price|cost|availability|release)\b", question, re.I))
 
 
+def procedure(question: str) -> bool:
+    return bool(re.search(r"\b(?:how to|steps to|walk me through)\b|\b(?:green screen|blue screen|chroma key)\b",
+                          question, re.I))
+
+
+_MODEL_FAMILY = re.compile(r"\b(?:deepseek|glm|claude|gemini|gpt|qwen|llama|grok|mistral|kimi|gemma)\b", re.I)
+_MODEL_FACETS = (
+    ("coding", re.compile(r"\b(?:coding|swe[ -]bench|livecodebench|aider)\b", re.I)),
+    ("API pricing per million tokens", re.compile(r"\b(?:price|pricing|per million|per 1m)\b", re.I)),
+    ("benchmark results methodology", re.compile(r"\b(?:benchmark|evaluation|leaderboard)\b", re.I)),
+)
+
+
+def model_comparison(question: str) -> tuple[str, ...]:
+    text = re.sub(r"\s+(?:for|across|on)\s+.*$", "", question.strip(" ?."))
+    sides = tuple(re.split(r"\s+(?:vs\.?|versus)\s+", re.sub(r"^compare\s+", "", text, flags=re.I), flags=re.I))
+    if len(sides) == 2 and all(_MODEL_FAMILY.search(side) and re.search(r"\d", side) for side in sides):
+        return sides
+    return ()
+
+
+def comparison_gap(evidence, question: str) -> str:
+    """Find the first missing model/facet pair. Exact version match is a coverage check."""
+    sides = model_comparison(question)
+    if not sides:
+        return ""
+    sources = []
+    for item in evidence:
+        if item.kind not in ("page", "card", "tool"):
+            continue
+        if item.kind == "tool" and item.title in ("OpenRouter API pricing", "Epoch AI benchmark catalog"):
+            sources.extend(f"{item.title} {json.dumps(entry)}" for entry in json.loads(item.text))
+        else:
+            sources.append(f"{item.title} {item.text}")
+    for facet, match_facet in _MODEL_FACETS:
+        for side in sides:
+            name = r"(?<!\w)" + r"[^\w]+".join(map(re.escape, re.findall(r"\w+", side))) + r"(?!\w)"
+            if not any(re.search(name, source, re.I) and match_facet.search(source) for source in sources):
+                return f"{side} {facet}"
+    return ""
+
+
+def comparison_catalogs(evidence, question: str) -> None:
+    prices, benchmarks = [], []
+    for side in model_comparison(question):
+        if price := modelprices.exact_price(side):
+            prices.append({"model": side, "input": price.input, "output": price.output, "cached_input": price.cached})
+        if match := aimodels.cached_exact(side):
+            model, as_of = match
+            benchmarks.append({"model": model.name, "as_of": as_of, "Epoch Capabilities Index": model.eci,
+                               "benchmark_scores": model.scores})
+    if prices:
+        add(evidence, "OpenRouter API pricing", modelprices.SOURCE_URL, json.dumps(prices), kind="tool",
+            limitation="Cached OpenRouter USD pricing per million tokens. Provider-direct pricing can differ.")
+    if benchmarks:
+        add(evidence, "Epoch AI benchmark catalog", aimodels.SOURCE_URL, json.dumps(benchmarks), kind="tool",
+            limitation="Cached benchmark summaries. Check evaluation conditions before comparing individual scores.")
+
+
 FRESH = re.compile(r"\b(latest|current|currently|now|today|new|newest|price|prices|cost|worth|buy|buying|release|released|update|2\d{3})\b", re.I)
 
 
@@ -1359,10 +1463,21 @@ def gap_queries(question, page_query, year):
     return jobs[:2]
 
 
+def standalone(question: str, subject: str) -> str:
+    """A follow-up too short to search ("ep 3?", "and the price?") read with the conversation's subject.
+    A question with three or more words of its own is left as typed."""
+    if not subject or subject.strip().casefold() == question.strip().casefold() or len(query_terms(question)) > 2:
+        return question
+    text = re.sub(r"\bep(?=\.?\s*\d)\.?", "episode", question.strip(" ?.!"), flags=re.I)
+    return f"{subject} {text}"[:300]
+
+
 def covered(evidence, question) -> bool:
     """Whether the evidence plausibly answers the question: an Archer card or tool result, or a read
     page carrying most of the question's words. A cheap check with no model call; when it fails,
     Balanced searches before answering."""
+    if model_comparison(question):
+        return not comparison_gap(evidence, question)
     terms = query_terms(question)
     need = max(1, round(len(terms) * 0.6))
     for item in evidence:

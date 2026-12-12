@@ -9,7 +9,7 @@
     {% for page in personal.recall %}
     <div class="recall-row">
     <a class="recall-item" href="{{ page.url }}" data-recall>
-      {{ site_badge(page.host) }}
+      {{ site_badge(page.host, page.title) }}
       <span class="recall-text">
         <span class="recall-title">{{ page.title }}</span>
         <span class="recall-meta"><span>{{ page.host }}</span><span>opened {{ page.last|ago }}{% if page.n and page.n > 1 %} · {{ page.n }}×{% endif %}</span>{% if page.q %}<span class="recall-from">from “{{ page.q|truncate(48, True, "…") }}”</span>{% endif %}</span>

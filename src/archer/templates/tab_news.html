@@ -3,7 +3,7 @@
   {% for r in v.results %}
   <article class="news-item">
     <div class="news-item-body">
-      <a class="result-site" href="{{ r.url }}">{{ site_badge(r.host) }}<span class="result-host">{{ r.host }}</span>{% if r.date|ago %}<span class="muted"> · {{ r.date|ago }}</span>{% endif %}</a>
+      <a class="result-site" href="{{ r.url }}">{{ site_badge(r.host, r.title) }}<span class="result-host">{{ r.host }}</span>{% if r.date|ago %}<span class="muted"> · {{ r.date|ago }}</span>{% endif %}</a>
       <h3 class="result-title"><a href="{{ r.url }}">{{ r.title }}</a></h3>
       {% if r.content %}<p class="result-snippet">{{ r.content|truncate(260, True, "…") }}</p>{% endif %}
     </div>

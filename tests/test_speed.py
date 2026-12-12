@@ -182,6 +182,8 @@ def test_suggestions_skip_a_starting_searxng(monkeypatch):
 def test_a_provider_that_answers_again_leaves_the_banner(monkeypatch):
     searxng._limits.clear()
     searxng.note_limit("SearXNG", "every engine is rate-limited", "searxng")
+    for entry in searxng._limits.values():
+        entry["until"] = 0
     monkeypatch.setattr(searxng, "_local_down", lambda: False)
     asyncio.run(_search(lambda r: httpx.Response(200, json={"results": [
         {"url": "https://example.com/", "title": "Example", "content": "x"}]})).search("dune"))
@@ -196,7 +198,7 @@ def test_runtimes_read_the_same_whatever_unit_wikidata_used(amount, unit, shown)
     assert wiki._fmt_amount({"amount": amount, "unit": "http://www.wikidata.org/entity/" + unit}, {}) == shown
 
 
-def test_lazy_rows_can_start_before_the_meaning_is_settled(client):  # noqa: F811
+def test_lazy_rows_only_start_for_the_settled_meaning(client):  # noqa: F811
     from archer import views
     from archer.app import app
     seen = []
@@ -208,4 +210,55 @@ def test_lazy_rows_can_start_before_the_meaning_is_settled(client):  # noqa: F81
     wiki._entity_cache._data.clear()
     view = asyncio.run(main())
     # The lookup of "dune" answered first (the landform); the web's film still wins the panel.
-    assert seen == ["Dune"] and view.hero.data["title"] == "Dune (2021 film)"
+    assert seen == ["Dune (2021 film)"] and view.hero.data["title"] == "Dune (2021 film)"
+
+
+@pytest.mark.parametrize("phase", ["meaning", "dedicated", "failure"])
+def test_search_stream_has_a_link_while_enrichment_is_blocked(client, monkeypatch, phase):
+    from starlette.requests import Request
+    from archer import views
+    from archer.app import _search_page, app
+
+    async def main():
+        entered, release = asyncio.Event(), asyncio.Event()
+        original = views._settle_meaning
+
+        async def meaning(*args):
+            assert args[2].data["title"] == "Dune"  # the first candidate is already available
+            entered.set()
+            await release.wait()
+            return await original(*args)
+
+        async def dedicated(*args):
+            entered.set()
+            await release.wait()
+            if phase == "failure":
+                raise httpx.ConnectError("forecast unavailable")
+            return None
+
+        q = "dune" if phase == "meaning" else "weather in Bengaluru"
+        monkeypatch.setitem(test_meanings.WEB, q, test_meanings.WEB["dune"])
+        if phase == "meaning":
+            monkeypatch.setattr(views, "_settle_meaning", meaning)
+        else:
+            monkeypatch.setitem(views.ASYNC_HEROES, "weather", dedicated)
+        await wiki.lookup(app.state.ext, "Dune")
+        request = Request({"type": "http", "app": app, "headers": []})
+        ai = app.state.ai
+        stream = _search_page(request, q, "all", 1, False, "", ai, ai.session(None))
+        try:
+            assert "serp-wait" in await anext(stream)
+            body = await asyncio.wait_for(anext(stream), timeout=1)
+            assert entered.is_set() and not release.is_set()
+            assert '<h3 class="result-title"><a href="https://en.wikipedia.org/wiki/Dune_' in body
+            assert 'class="hero-title"' not in body
+            release.set()
+            late = await asyncio.wait_for(anext(stream), timeout=1)
+            assert 'data-late="hero"' in late
+            if phase == "failure":
+                assert "Open-Meteo" in late
+        finally:
+            release.set()
+            await stream.aclose()
+
+    asyncio.run(main())

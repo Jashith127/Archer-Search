@@ -155,7 +155,7 @@ def reply(request: httpx.Request) -> httpx.Response:
         asked = (p.get("titles", "") + "|" + p.get("gsrsearch", "")).casefold()
         if p.get("prop", "").startswith("pageimages") and "|" in p.get("titles", ""):
             return httpx.Response(200, json={"query": {"pages": []}})
-        title = next((t for t in PAGES if t.casefold() in asked), "")
+        title = next((t for t in sorted(PAGES, key=len, reverse=True) if t.casefold() in asked), "")
         if not title:
             return httpx.Response(200, json={"query": {"pages": []}})
         qid, desc, shape, extract = PAGES[title]

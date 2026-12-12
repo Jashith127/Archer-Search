@@ -1,5 +1,5 @@
 {#- Second part of the results page (see search.html): everything that needs the search's answer. -#}
-{% from "macros.html" import result, lazy_strip %}
+{% from "macros.html" import result, lazy_strip, site_badge %}
 {% include "ratelimit_banner.html" %}
 <main class="wrap page"{% if history_id %} data-history="{{ history_id }}"{% endif %} data-csrf="{{ ai.csrf }}">
   {% if redirect|web_url %}
@@ -15,11 +15,18 @@
   <p class="correction">Did you mean <a href="/search?q={{ v.response.corrections[0]|qs }}{% if v.tab != 'all' %}&tab={{ v.tab }}{% endif %}">{{ v.response.corrections[0] }}</a>?</p>
   {% endif %}
 
+  {% if navigation %}
+  <section class="search-destination" aria-label="Open {{ navigation.title }}">
+    <div class="hero hero-entity">
+      <div class="hero-head"><div class="nav-card-title">{{ site_badge(navigation.host, navigation.title) }}<h2 class="hero-title" title="{{ navigation.title }}">{{ navigation.title }}</h2></div>
+        <a class="ai-button ai-button--primary" href="{{ navigation.url|web_url }}">Open {{ navigation.title }}</a>
+      </div>
+    </div>
+  </section>
+  {% endif %}
+
   {% if v.pending %}
-  {#- The panel is still loading; search_late.html brings it and archer.js puts it here. -#}
-  <div class="hero-wait" data-late-slot="hero" aria-hidden="true">
-    {% for width in [34, 92, 88, 61] %}<span class="serp-wait-line" style="--w:{{ width }}%"></span>{% endfor %}
-  </div>
+  <div data-late-slot="hero" hidden></div>
   {% else %}
   {% include "search_hero.html" %}
   {% endif %}
@@ -27,7 +34,6 @@
   {% if v.tab == "all" %}
   <div class="layout layout--single">
     <div class="results">
-      {% if v.pending %}<div data-late-slot="works" hidden></div>{% endif %}
       {% if v.lazy.works %}
       <section class="works" data-works-qid="{{ v.lazy.works.qid }}" data-works-role="{{ v.lazy.works.role }}">
         <h2 class="section-title">{{ {"cast": "Movies and shows", "author": "Books", "performer": "Albums"}[v.lazy.works.role] }}</h2>
@@ -38,8 +44,8 @@
       {% if personal and personal.recall and v.page == 1 %}{% include "history_recall.html" %}{% endif %}
       {% for r in v.results %}
         {{ result(r, menu=true) }}
-        {% if loop.index == 1 and v.lazy.images %}{{ lazy_strip("images", v.q, "Images", "image") }}{% elif loop.index == 1 and v.pending %}<div data-late-slot="images" hidden></div>{% endif %}
-        {% if loop.index == 2 and v.lazy.news %}{{ lazy_strip("news", v.q, "In the news", "news") }}{% elif loop.index == 2 and v.pending %}<div data-late-slot="news" hidden></div>{% endif %}
+        {% if loop.index == 1 and v.lazy.images %}{{ lazy_strip("images", v.q, "Images", "image") }}{% endif %}
+        {% if loop.index == 2 and v.lazy.news %}{{ lazy_strip("news", v.q, "In the news", "news") }}{% endif %}
         {% if loop.index == 3 and v.lazy.videos %}{{ lazy_strip("videos", v.q, "Videos", "video") }}{% endif %}
         {% if loop.index == 4 and v.discussions %}{% include "discussions.html" %}{% endif %}
       {% else %}
@@ -51,6 +57,10 @@
         {% endif %}
       {% endfor %}
       {% if v.results|length < 4 and v.discussions %}{% include "discussions.html" %}{% endif %}
+      {% if v.pending %}
+      <div data-late-rest hidden></div>
+      {% for part in ("works", "images", "news") %}<div data-late-slot="{{ part }}" hidden></div>{% endfor %}
+      {% endif %}
 
       {% include "related.html" %}
       {% include "pager.html" %}

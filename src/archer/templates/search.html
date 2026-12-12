@@ -29,6 +29,15 @@
   </nav>
 </header>
 
+{% if exact_destination %}
+<section class="wrap search-destination" aria-label="Previously opened">
+  <div class="recall"><div class="recall-head"><h2 class="section-title">You found this before</h2></div>
+    <a class="recall-item" href="{{ exact_destination.url|web_url }}"><span class="recall-title">{{ exact_destination.title }}</span>
+      <span class="recall-meta">{{ exact_destination.host }}</span></a>
+  </div>
+</section>
+{% endif %}
+
 <div class="wrap serp-wait" role="status" aria-label="Searching">
   <p class="serp-wait-status">
     <span class="serp-wait-msg"><span>{% if starting %}Starting SearXNG · the first search after launch takes a few seconds{% else %}Searching the web{% endif %}</span><span>Still searching · some engines are slow to answer</span><span>Taking longer than usual</span></span>
@@ -48,4 +57,5 @@
   </div>
   {% endif %}
 </div>
+{% if capture_clicks %}<script src="{{ asset('search_clicks.js') }}"></script>{% endif %}
 {% endblock %}

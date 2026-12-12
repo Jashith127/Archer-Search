@@ -1,31 +1,31 @@
 {% extends "companion_base.html" %}
 {% from "pixel_mark.html" import pixel_mark %}
-{% from "companion_fields.html" import field, named, switch, feature, action_row, group_head, browser_list, browser_guides, icon %}
+{% from "companion_fields.html" import field, named, switch, feature, action_row, sec, browser_list, browser_guides, icon, winctl %}
 {% block title %}Set up Archer{% endblock %}
 {% block body_class %}c-welcome{% endblock %}
 {% block content %}
-{#- Setup is laid out like Archer's home page: the mark, a greeting in white and grey, mono step
-    labels with the composer's dotted underline under the current one, and the dot field below. -#}
+{#- Setup uses the companion's frame without its sidebar: the mark and the steps in the top bar,
+    the current one underlined in white, and one step's column under it. -#}
 {% set steps = [("hello", "Welcome"), ("search", "Search"), ("ai", "AI"), ("personal", "Personal"), ("startup", "Startup"), ("browser", "Browser"), ("done", "Done")] %}
 {% macro step_head(n, title, text) -%}
-<header class="w-head"><p class="w-kicker">Step {{ n }} of {{ steps|length }}</p><h1>{{ title }}</h1><p>{{ text }}</p></header>
+<header class="w-head"><h1>{{ title }}</h1><p>{{ text }}</p></header>
 {%- endmacro %}
-<canvas class="c-field c-field--home w-field" aria-hidden="true"></canvas>
 <div class="w-shell">
   <header class="w-top">
-    <span class="brand">{{ pixel_mark(28) }}</span>
+    <span class="c-brand">{{ pixel_mark(22) }}<b>Archer</b></span>
     <ol class="w-steps" aria-label="Setup steps">
       {% for key, label in steps %}<li data-step-dot="{{ key }}"><span>{{ label }}</span></li>{% endfor %}
     </ol>
     <a class="w-skip" href="/app" data-skip>Skip setup</a>
+    {{ winctl() }}
   </header>
 
-  <main class="w-main">
+  <main class="w-main" data-scroller>
     {# ------------------------------------------------------------- hello #}
     <section class="w-step w-step--hello" data-step="hello">
       {{ pixel_mark(56, 'w-mark') }}
-      <h1 class="w-greeting">Welcome to Archer. <span>A search engine that runs on your computer.</span></h1>
-      <p class="w-lede">Clean results, answer cards, and AI only when you want it. This takes about two minutes, and you can change everything later.</p>
+      <h1 class="w-greeting">Welcome to Archer</h1>
+      <p class="w-lede">A search engine that runs on your computer: clean results, answer cards, and AI only when you want it. Setup takes about two minutes, and you can change everything later.</p>
       <div class="w-facts">
         <p class="w-fact"><b>Private</b>No account and no tracking. Settings and history stay in files on this computer.</p>
         <p class="w-fact"><b>Your choice of results</b>DuckDuckGo with no setup, your own SearXNG, Google or Brave.</p>
@@ -36,7 +36,7 @@
     {# ------------------------------------------------------------ search #}
     <section class="w-step" data-step="search" hidden>
       {{ step_head(2, "Where should results come from?", "DuckDuckGo works right away. Pick another provider if you have one.") }}
-      <p class="w-found" data-searxng-found hidden><span class="c-live" aria-hidden="true"></span>Found SearXNG running at <code data-searxng-url></code>.</p>
+      <p class="w-found" data-searxng-found hidden>Found SearXNG running at <code data-searxng-url></code>.</p>
       {{ named("search_provider", intro, items, "-w") }}
       <div class="c-list c-list--attached">
         {% for name in ("searxng_url", "google_backend", "serper_api_key", "google_api_key", "google_cx", "brave_api_key", "search_fallback") %}{{ named(name, intro, items, "-w") }}{% endfor %}
@@ -53,17 +53,17 @@
         {% for spec in intro.ai[2] if spec.name == "ai_base_url" %}{{ field(spec, items, "-w") }}{% endfor %}
       </div>
       <div data-ai-fields-mode>
-        {{ group_head("When should AI answer?", "Only when you ask, or automatically for searches that read like questions.") }}
+        <div class="w-subhead"><h2>When should AI answer?</h2><p>Only when you ask, or automatically for searches that read like questions.</p></div>
         <div class="c-modes" role="radiogroup" aria-label="When should AI answer?" data-ai-mode-row>
           <label class="c-mode">
             <input type="radio" name="ai-mode" value="classic"{% if state.ai.mode != 'balanced' %} checked{% endif %}>
             <span class="c-mode-art" aria-hidden="true"><i class="c-art-bar"></i><i class="c-art-prompt"></i><i class="c-art-line"></i><i class="c-art-line is-short"></i><i class="c-art-line"></i><i class="c-art-line is-short"></i></span>
-            <span class="c-mode-text"><b><svg aria-hidden="true"><use href="#u-list"/></svg>When I ask</b><small>Results only, with Quick answer and AI Mode a click away.</small></span>
+            <span class="c-mode-text"><b>When I ask</b><small>Results only, with Quick answer and AI Mode a click away.</small></span>
           </label>
           <label class="c-mode c-mode--ai">
             <input type="radio" name="ai-mode" value="balanced"{% if state.ai.mode == 'balanced' %} checked{% endif %}>
             <span class="c-mode-art" aria-hidden="true"><i class="c-art-bar"></i><i class="c-art-answer"><i></i><i class="is-short"></i></i><i class="c-art-line"></i><i class="c-art-line is-short"></i></span>
-            <span class="c-mode-text"><b><svg aria-hidden="true"><use href="#u-scale"/></svg>Automatically</b><small>A short answer above the results for questions.</small></span>
+            <span class="c-mode-text"><b>Automatically</b><small>A short answer above the results for questions.</small></span>
           </label>
         </div>
       </div>
@@ -74,7 +74,7 @@
       {{ step_head(4, "Make it yours", "Used for weather, local time, prices and regional results when a search doesn't say. Suggested from this computer's time zone and language.") }}
       <div class="c-list">
         {% for name in ("home_location", "home_country", "home_currency", "search_language", "safesearch") %}{{ named(name, intro, items, "-w") }}{% endfor %}
-        {% call action_row("Detect again", "Nothing is looked up online.") %}<button type="button" class="c-button" data-detect><svg aria-hidden="true"><use href="#c-wand"/></svg>Detect</button>{% endcall %}
+        {% call action_row("Detect again", "Nothing is looked up online.") %}<button type="button" class="c-button" data-detect>Detect</button>{% endcall %}
       </div>
     </section>
 
@@ -94,18 +94,18 @@
     <section class="w-step" data-step="browser" hidden>
       {{ step_head(6, "Search from your address bar", "Browsers don't let apps change their search engine, so this takes a few clicks. Archer opens the right page for you.") }}
       {{ browser_list(state.app.browsers) }}
-      {{ group_head("How it works") }}
+      <div class="w-subhead"><h2>How it works</h2></div>
       {{ browser_guides(state.app.browsers, search_url, suggest_url) }}
     </section>
 
     {# -------------------------------------------------------------- done #}
     <section class="w-step w-step--hello" data-step="done" hidden>
       {{ pixel_mark(56, 'w-mark') }}
-      <h1 class="w-greeting">You're all set. <span>Archer is running in the tray, near the clock.</span></h1>
-      <p class="w-lede">Right-click its icon to open this app or quit.</p>
+      <h1 class="w-greeting">You're all set</h1>
+      <p class="w-lede">Archer is running in the tray, near the clock. Right-click its icon to open this app or quit.</p>
       <ul class="w-summary" data-summary></ul>
       <div class="w-actions-final">
-        <a class="c-button c-button--primary c-button--lg" href="/" target="_blank" rel="noopener"><svg aria-hidden="true"><use href="#i-search"/></svg>Start searching</a>
+        <a class="c-button c-button--primary c-button--lg" href="/" target="_blank" rel="noopener">Start searching</a>
         <a class="c-button c-button--lg" href="/app">Open the companion app</a>
       </div>
     </section>

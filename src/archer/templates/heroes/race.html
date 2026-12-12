@@ -21,7 +21,10 @@
       </nav>
       {% endif %}
     </div>
-    <div class="hero-links">{% for l in e.links %}{{ link_chip(l) }}{% endfor %}</div>
+    <div class="hero-links">
+      {% if e.official_race %}<a class="ai-button" href="{{ e.official_race }}">Formula 1 race page</a>{% endif %}
+      {% for l in e.links %}{{ link_chip(l) }}{% endfor %}
+    </div>
   </div>
 
   {% if series %}

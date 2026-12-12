@@ -77,7 +77,7 @@ namespace ArcherSetup
         // Archer's own Python and SearXNG's (a Granian tree under its venv).
         static void Stop(Job job)
         {
-            var roots = new[] { Path.Combine(Dir, ".venv").ToLowerInvariant(), SearxngRoot.ToLowerInvariant() };
+            var roots = new[] { Path.Combine(Dir, ".venv").ToLowerInvariant(), Path.Combine(Dir, "bin", "archerwindow.exe").ToLowerInvariant(), SearxngRoot.ToLowerInvariant() };
             try
             {
                 using (var search = new ManagementObjectSearcher("SELECT ProcessId, ExecutablePath FROM Win32_Process"))
