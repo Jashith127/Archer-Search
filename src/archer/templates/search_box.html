@@ -15,6 +15,7 @@
       <button type="submit" class="searchbar-go"><svg aria-hidden="true"><use href="#i-search"/></svg>Search</button>
     </div>
     {% else %}
+    {% if caller is defined %}{{ caller() }}{% endif %}
     <button type="submit" class="searchbar-go"><svg aria-hidden="true"><use href="#i-search"/></svg>Search</button>
     {% endif %}
   </form>

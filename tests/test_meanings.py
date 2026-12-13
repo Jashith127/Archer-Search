@@ -144,6 +144,10 @@ def test_results_go_out_before_a_slow_panel(client):
     main, late = html.split("</main>")
     assert 'data-late-slot="hero"' in main and "Dune (2021 film)" not in main.split('data-late-slot="hero"')[0]
     assert 'data-late="hero"' in late and "2021 film by Denis Villeneuve" in late
+    # The late rows have places where a fast search draws them, not after the last result.
+    results = main.split('class="results"')[1]
+    assert results.index('data-late-slot="works"') < results.index('class="result')
+    assert "data-late-rest" not in html
 
 
 def test_a_destination_row_needs_the_top_result_to_be_the_named_front_page():

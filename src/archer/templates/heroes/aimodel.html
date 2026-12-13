@@ -5,6 +5,43 @@
 <span data-money="{{ usd }}"{% if suffix %} data-suffix="{{ suffix }}"{% endif %}{% if alt %} data-money-alt{% endif %}>{{ usd|money(None if alt else cur) if not (alt and not cur) else "" }}{{ suffix }}</span>
 {%- endmacro %}
 {% set facts = namespace(n=4) %}{% if m.family %}{% set facts.n = facts.n + 1 %}{% endif %}{% if m.weights %}{% set facts.n = facts.n + 1 %}{% endif %}{% if m.previous %}{% set facts.n = facts.n + 1 %}{% endif %}{% if m.successor %}{% set facts.n = facts.n + 1 %}{% endif %}
+{% if m.pending %}
+{#- Too new for Epoch's benchmarks: OpenRouter's listing fills the facts, and the chart's place says
+    what is missing and offers the previous model in the line as the nearest scored comparison. -#}
+{% set facts.n = 3 + (1 if m.context else 0) + (1 if m.previous else 0) %}
+<section class="hero hero-aimodel am-pending" data-am-card{% if cur %} data-fx-code="{{ cur.code }}" data-fx-symbol="{{ cur.symbol }}" data-fx-rate="{{ cur.per_usd }}"{% endif %}>
+  <div class="hero-head">
+    <div class="hero-head-main">
+      {{ hero_badge("sparkle", "AI model", m.org) }}
+      <h1 class="hero-title">{{ m.name }}</h1>
+      <p class="hero-sub">{% if m.released %}Listed {{ m.released }} <span class="muted">· {{ m.released_ago }}</span>{% else %}New on OpenRouter{% endif %}</p>
+    </div>
+  </div>
+
+  <div class="am-body">
+    <dl class="am-facts" style="--n: {{ facts.n }}; --half: {{ (facts.n / 2)|round(0, 'ceil')|int }}">
+      <div><dt><svg><use href="#u-building"/></svg>Developer</dt><dd>{{ m.org }}</dd></div>
+      <div><dt><svg><use href="#u-calendar"/></svg>Listed</dt><dd>{{ m.released or "Recently" }}</dd></div>
+      {% if m.context %}<div><dt><svg><use href="#u-layers"/></svg>Context</dt><dd>{{ m.context }}</dd><dd class="am-sub">tokens</dd></div>{% endif %}
+      <div><dt><svg><use href="#u-coins"/></svg>API price</dt><dd>{{ money(m.pricing.input) }} <span class="muted">in</span> · {{ money(m.pricing.output) }} <span class="muted">out</span></dd><dd class="am-sub">per million tokens</dd></div>
+      {% if m.previous %}<div><dt><svg><use href="#u-clock"/></svg>Previous</dt><dd><a href="/search?q={{ m.previous[0]|qs }}">{{ m.previous[0] }}</a></dd><dd class="am-sub">ECI {{ m.prev_eci }}</dd></div>{% endif %}
+    </dl>
+
+    <div class="am-chart am-wait">
+      <div class="am-wait-head">
+        <span class="am-wait-cells" aria-hidden="true">{% for i in range(5) %}<i></i>{% endfor %}</span>
+        <p class="am-wait-title">Not benchmarked yet</p>
+      </div>
+      <p class="am-wait-text">Epoch AI hasn't scored {{ m.name }}{% if m.as_of %} as of {{ m.as_of }}{% endif %}. Its capability index and benchmark charts appear here once it does; Archer checks every day.</p>
+      {% if m.previous %}
+      <p class="am-wait-text">Until then, the nearest scored model is <a href="/search?q={{ m.previous[0]|qs }}">{{ m.previous[0] }}</a>, released {{ m.prev_released }}: capability rank <b>#{{ m.prev_rank }}</b> <span class="muted">of {{ m.total }}</span>, ECI <b>{{ m.prev_eci }}</b>.</p>
+      {% endif %}
+      {% if m.about %}<blockquote class="am-wait-about"><p>{{ m.about }}</p><cite>OpenRouter's listing</cite></blockquote>{% endif %}
+    </div>
+  </div>
+  <p class="hero-source">Listing and API prices from <a href="{{ m.listing_url }}">OpenRouter</a>{% if cur %}, shown at 1 USD = {{ 1|money(cur) }} ({{ cur.source }}{% if cur.as_of %}, {{ cur.as_of }}{% endif %}){% endif %}.{% if m.previous %} Scores for {{ m.previous[0] }} from <a href="{{ m.source_url }}">Epoch AI</a> (CC BY 4.0).{% endif %}</p>
+</section>
+{% else %}
 <section class="hero hero-aimodel" data-am-card{% if cur %} data-fx-code="{{ cur.code }}" data-fx-symbol="{{ cur.symbol }}" data-fx-rate="{{ cur.per_usd }}"{% endif %}>
   <div class="hero-head">
     <div class="hero-head-main">
@@ -98,3 +135,4 @@
   </div>
   <p class="hero-source">Benchmarks from <a href="{{ m.source_url }}">Epoch AI</a> (CC BY 4.0), data as of {{ m.as_of }}. Each graph shows the model's best reasoning setting. Scores can differ from the numbers labs publish.{% if m.priced or m.pricing %} API prices from <a href="{{ m.price_source_url }}">OpenRouter</a>{% if cur %}, shown at 1 USD = {{ 1|money(cur) }} ({{ cur.source }}{% if cur.as_of %}, {{ cur.as_of }}{% endif %}){% endif %}; graphs plot score against the blended price (3 input : 1 output) where at least three of their models have one, and by release date otherwise.{% endif %}</p>
 </section>
+{% endif %}

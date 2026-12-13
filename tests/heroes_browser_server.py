@@ -7,6 +7,8 @@ tracking). Pictures are generated placeholders served by this script.
 """
 import hashlib
 import json
+import tempfile
+from pathlib import Path
 from contextlib import asynccontextmanager
 from html import escape
 from urllib.parse import quote_plus
@@ -19,6 +21,12 @@ from fastapi.responses import HTMLResponse
 import test_heroes as fx
 from archer.app import app
 from archer.searxng import SearXNG
+from archer.sources import aimodels, modelprices
+
+# Model data comes from the test fixtures and is cached in a throwaway folder, never data/.
+_CACHE = Path(tempfile.mkdtemp(prefix="archer-heroes-"))
+aimodels.CACHE_FILE = _CACHE / "epoch.zip"
+modelprices.CACHE_FILE = _CACHE / "prices.json"
 
 PORT = 4754
 ART = f"http://localhost:{PORT}/fixture-art/"
@@ -26,7 +34,7 @@ QUERIES = ["weather bengaluru", "time in tokyo", "sunrise bengaluru", "define se
            "thank you in kannada", "cafes in indiranagar", "zendaya", "2^10*3", "100 f to c", "5 km to miles",
            "#1a73e8", "1760000000", "flip a coin", "roll a dice", "random number 1 to 100", "timer 5 min",
            "stopwatch", "metronome 90", "emi calculator", "bmi", "tip calculator", "solve x^2-5x+6=0",
-           "solve 2x+3=11", "y=x^2", "track EE123456789IN"]
+           "solve 2x+3=11", "y=x^2", "track EE123456789IN", "gpt 5.1", "gpt 5.2"]
 
 
 @app.get("/fixture-art/{name}.jpg")
@@ -47,6 +55,12 @@ def gallery() -> str:
 def reply(request: httpx.Request) -> httpx.Response:
     if request.url.path == "/search" and request.url.host == "fixture":
         return httpx.Response(200, json=fx.EMPTY_SEARCH)
+    if request.url.host == "epoch.ai":
+        return httpx.Response(200, content=fx.epoch_zip())
+    if request.url.host == "openrouter.ai":
+        return httpx.Response(200, json=fx.OPENROUTER)
+    if request.url.host == "api.frankfurter.app":
+        return httpx.Response(200, json={"date": "2026-12-12", "rates": {"INR": 88.21}})
     response = fx.upstream(request)
     if request.url.host == "en.wikipedia.org":   # a picture the browser can load
         body = json.loads(response.content.decode().replace("https://upload.wikimedia.org/z.jpg", ART + "zendaya.jpg"))

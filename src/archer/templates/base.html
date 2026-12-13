@@ -11,6 +11,7 @@
 <link rel="preload" href="/static/fonts/dm-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="{{ asset('archer.css') }}">
 <script src="{{ asset('archer.js') }}" defer></script>
+{% block workspace %}{% endblock %}
 </head>
 <body class="{% block body_class %}{% endblock %}">
 {% include "icons.html" %}

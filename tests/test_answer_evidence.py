@@ -198,3 +198,48 @@ def test_a_terse_follow_up_is_searched_with_its_subject():
     assert standalone("and the price?", "pixel 10 pro") == "pixel 10 pro and the price"
     assert standalone("how long does the battery last", "pixel 10 pro") == "how long does the battery last"
     assert standalone("vision quest", "vision quest") == "vision quest"
+
+
+def test_words_typed_apart_match_a_title_written_as_one():
+    # "vision quest" typed, "VisionQuest" written: the dog list (which happens to say "bounty" and
+    # "Quest") was read first and the series' own pages were never opened.
+    from archer.ai_service import ranked_evidence, useful_evidence
+    from archer.quality import topical_fit
+    question = "who is the bounty setter in vision quest"
+    evidence = []
+    add(evidence, "List of individual dogs - Wikipedia", "https://en.wikipedia.org/wiki/List_of_individual_dogs",
+        "a bounty of $10,000 was offered. My Quest to Find Air Bud")
+    add(evidence, "VisionQuest Episode 2 Review: Ultron's Advice Has a Brutal Price",
+        "https://maryandblake.com/visionquest-episode-2-review", "Todd Stashwick is tremendous as Paladin, hired for the bounty.")
+    assert ranked_evidence(evidence, question)[0].url.startswith("https://maryandblake.com")
+    assert any(e.url.startswith("https://maryandblake.com") for e in useful_evidence(evidence, question))
+    page = SimpleNamespace(url="https://maryandblake.com/visionquest-episode-2-review", title="VisionQuest Episode 2 Review")
+    assert topical_fit("vision quest", page) == 1.0
+
+
+def test_card_sources_read_as_words_in_the_source_list():
+    import json
+    from archer.evidence import Evidence, preview
+    entity = Evidence("S1", "Archer entity card", "https://en.wikipedia.org/wiki/VisionQuest", json.dumps(
+        {"title": "VisionQuest", "description": "2026 Marvel Studios television miniseries", "extract": "VisionQuest is an American miniseries."}), kind="card")
+    shown = preview(entity)
+    assert shown["title"] == "Wikipedia summary · VisionQuest"
+    assert shown["text"].startswith("2026 Marvel Studios television miniseries. VisionQuest is") and "{" not in shown["text"]
+    facts = Evidence("S2", "Wikidata facts · VisionQuest", "https://www.wikidata.org/wiki/Q1", json.dumps(
+        {"title": "VisionQuest", "qid": "Q1", "tiles": [{"label": "Aired", "value": "2026–2026"}, {"label": "Episodes", "value": 8}],
+         "cast": [{"name": "Paul Bettany", "role": "Vision"}]}), kind="card")
+    shown = preview(facts)
+    assert shown["title"] == "Wikidata facts · VisionQuest"
+    assert "Aired: 2026–2026" in shown["text"] and "Episodes: 8" in shown["text"] and "Paul Bettany" in shown["text"]
+    assert "{" not in shown["text"] and "Q1" not in shown["text"]
+    weather = Evidence("S3", "Archer weather card", "https://open-meteo.com/", json.dumps({"place": "Pune", "temp": 24.5}), kind="card")
+    assert preview(weather)["title"] == "Weather card" and preview(weather)["text"] == "Place: Pune · Temp: 24.5"
+    assert preview(entity)["text"] and entity.text.startswith("{")  # the model still gets the data
+
+
+def test_an_empty_card_shows_no_raw_data():
+    import json
+    from archer.evidence import Evidence, preview
+    empty = Evidence("S2", "Wikidata facts · X", "https://www.wikidata.org/wiki/Q9", json.dumps(
+        {"title": "X", "qid": "Q9", "tiles": [], "facts": [], "cast": [], "watch": None}), kind="card")
+    assert preview(empty)["text"] == ""

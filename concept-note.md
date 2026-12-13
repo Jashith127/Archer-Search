@@ -75,6 +75,14 @@ SearXNG or a DeepSeek key.
   Per-thread buffers had committed ~350 MB on a 12-thread CPU; Archer now commits ~100 MB with the
   embedding model loaded, and history matrices are far too small to gain from more threads.
 
+### Tidbits · 13 December 2026
+
+Every card above or beside the results belongs to one "tidbit" in `src/archer/tidbits.py` (28 of them in two groups: instant answers and topic panels), each naming the hero templates and Wikipedia panel kinds it covers. The companion app's Tidbits pane draws a switch per tidbit. The setting `tidbits_off` stores the keys switched off, so a tidbit added later starts on. `views.build` skips the lookup for a switched-off instant answer, skips the Wikipedia lookup when every topic panel is off, and `views._drop_hidden` removes a hidden panel after the meaning is settled (a quick answer may take its place if that tidbit is on). Result strips (images, news, videos) and AI answers are not tidbits.
+
+### AI models before Epoch scores them · 13 December 2026
+
+"gpt 6.3 astra" showed no card: Epoch's benchmark data stopped at GPT-6.2 Astra, and Archer rightly won't show 6.2 for 6.3. OpenRouter lists a model the day it ships, so when Epoch has no match and the search names a model exactly (with its number), the card is built from that listing: maker, listing date, context window and price in the home currency, a "Not benchmarked yet" panel where the chart goes, and the previous model of the same line from Epoch (rank and ECI) as the nearest scored comparison. It turns into the full card once Epoch adds the model.
+
 ### Installer · 17 October 2026
 
 - **Window:** ArcherSetup hosts its page in WebView2 inside a borderless WinForms form (`installer/src/Frame.cs`): no title bar, but Windows' own shadow, rounded corners and minimise animation. The page draws minimise and close and marks its top strip `app-region: drag` (a posted "drag" message covers older runtimes). Without the WebView2 runtime it falls back to the old Chromium `--app` window. The page is 760×660, so the setup screen never scrolls; Options is a row at the top that opens a sheet.
@@ -100,8 +108,9 @@ a chosen number of days (a year by default).
   `potion-retrieval-32M`, an Ollama embedding model, or hashed word/trigram vectors (no download,
   and the fallback while a model loads or can't be fetched) are alternatives. Vectors are cached
   per model, so switching re-embeds lazily.
-- **Ranking:** `0.6·rank + 0.25·semantic + 0.15·affinity` (affinity needs two visits), plus ±0.35 for a raised or lowered site and
-  a small lift for a page you opened before. *Rank* is the provider's position on a fixed curve
+- **Ranking:** `0.6·rank + 0.25·semantic + 0.15·affinity` (affinity needs two visits), plus ±0.35 for a raised or lowered site (a raise
+  scaled by how well the page's title and address fit the search, so a raised site never lifts an off-topic page; words
+  typed apart also match a title that runs them together, "vision quest" and VisionQuest) and a small lift for a page you opened before. *Rank* is the provider's position on a fixed curve
   (1, 0.8, 0.67, …), *semantic* is query-to-snippet similarity normalised across the page (half
   weight with word matching), *affinity* counts visits to that site after searches that mean the
   same thing, fading with a 30-day half-life. The provider's order keeps the most weight so exact
@@ -157,11 +166,24 @@ It can request structured forecast/place/entity/provider/calculation UI, compare
 in cited tables, and continue with follow-ups. Research is bounded by time, searches,
 pages, tool calls, tokens and optional configured dollar caps. Source limitations remain
 visible; missing evidence does not become an invented result. The multiline composer carries
-Archer's pixel mark (fast wave and a pixel scan along its top edge while answering), a context
-row saying what the next question builds on with a "New question" toggle to drop that context,
-a Quick / Research segmented control (remembered per browser), a labelled source count, key
-hints while typing, a character count near the 600 limit, and a white send button that becomes
-a labelled Stop. "/" focuses it in AI Mode.
+Archer's pixel mark (fast wave and a pixel scan along its top edge while answering), a line
+saying what the next question builds on with a "New question" toggle to drop that context, a
+source count that opens the sources drawer below 1101 px, a key hint while typing, a character
+count near the 600 limit, and a white send button that becomes a labelled Stop. "/" focuses it
+in AI Mode. AI Mode always researches; there is no Quick / Research control (Balanced is the
+quick tier), and an old remembered "compact" choice is cleared.
+
+AI Mode's layout (redesigned 13 December 2026, styles in `workspace.css` under "AI Mode") is the
+results page's frame and sheet. The bar holds the Archer mark and name, the conversation's title
+(a dot before it turns mint and blinks while Archer works), New, the mode switcher (the one way
+back to links: there are no "AI Mode / All results" tabs and no icon rail), History and AI
+settings (the consent dialog, floating under the button). In the sheet each turn sets its
+question large, then a trace with one dot per research step (the newest one live, the line
+naming the step and then the tally, expandable to the list), the answer, copy and regenerate
+with the meta beside them, and "Ask next" as a list. Sources sit in the right rail at 1101 px
+and up, ranked like the sites on a results page, a mint dot on each page Archer read. The
+welcome centres the chevron, the question and the composer with Compare, Explain and Find
+sources inside it, over the home page's rising dot field.
 
 AI mode now opens a full-page reading workspace with a source sidebar and pinned composer.
 Follow-up turns remain visible, and cached session restores make no new model calls. Ordinary
@@ -231,6 +253,7 @@ future classifier training. Page reading reuses evidence; model computation stil
 - **Out of the box, the default is Classic.** It behaves like a clean, ordinary search engine.
 - **One setting switches the default to Balanced.** Question-type queries then get a light AI summary on top of the links.
 - **AI mode is never a default.** It's always one click away from a switcher at the top of the page (`Classic · Balanced · AI`), or from the Expand button in Balanced.
+- **The switcher belongs to the query (December 2026).** On results pages it is a dropdown inside the search bar, beside the Search button, mirroring the home composer. Its trigger names the mode the next search uses; choosing applies it to the current query and carries it forward: Classic and Balanced are saved as the default (`/api/ai/preferences`, sent with `keepalive` so a quick new search still sees it), AI sends the next question from the bar to AI Mode (the home composer's `archer-ai-autostart`, so a paid run still starts only from a click or submit). The Search button takes the mode's glyph ("Ask" in AI); there is no visible status line (the change is announced to screen readers only), and the header's dot field turns mint while an answer mode is armed. That field runs the header's full height on the right and clears a soft hollow around each control under it (the search bar, the icons, the tabs). Since 13 December 2026 it moves: a few gather points drift on slow looping paths through turning noise, and each dot grows with the field under it, so small dots swell into larger rounded shapes and thin out again (20 fps, paused off screen or in a hidden tab, one still frame under reduced motion; time comes from the clock, so the motion carries on across pages). The shortcut list is a keyboard icon beside History and Settings (`?` opens it). Result density is not on the page: the companion's Search pane sets it (Layout: web and news results Details or Compact, images and videos Large or Compact; `results_view`, `media_view`), and the server renders `compact-view` on the body. On media tabs Balanced and AI open All results or AI Mode for the same query. In AI Mode the same switcher moves into AI Mode's bar and is its only way back to results. Navigation stays horizontal: query row, then result types.
 
 ### What the classifier does
 The classifier doesn't choose the mode; your setting does. It decides what happens within that mode:
@@ -302,6 +325,7 @@ Queries pass through three layers, and each layer only handles what the previous
 - **Investigate further:** reuses the evidence bundle; additional research and generation are separately bounded and take time. The payload is ordered so provider prompt caching can apply, but budgets still reserve the uncached price.
 - **AI mode:** native tool calls gather the evidence required by the task. Archer validates arguments, provenance and UI components; the model cannot execute arbitrary scripts or network requests.
 - **Evidence an answer can stand on (10 December 2026):** prompted by an AI Mode answer that came out as a lone "Archer's take" contradicting its own best source. Changes: (1) a YouTube watch page is read as its title, channel and full description from the player data (`fetcher.video_text`), labelled as the creator's description; any other page with fewer than 40 words in sentence-length lines (menus, footers, sign-in walls; `fetcher.prose_words`) is a failed read, not a verified page. (2) AI Mode's reads backfill: a failed read hands its slot to the next-ranked source (`Toolbox.read(backfill=True)`). (3) A summary resting only on search excerpts is kept with `basis: "excerpts"` and shown as "From search excerpts · the pages weren't opened", instead of being dropped (which left answers with no bottom line). (4) The number check also reads the cited result's title. (5) Balanced checks whether a read page carries most of the question's words (`ai_service.covered`); if not, it makes up to two searches of its own with no model call (`gap_queries`: the question when it differs from the page's search, the question plus the current year for things that change, else the next results page) and reads two of the results, within `GAP_SECONDS`; its retrieval budget is 10 s. (6) Answers never say the results lacked context. A multi-query fan-out for AI Mode was tried and set aside: the problem was what Archer did with the evidence, not how many searches it ran.
+- **Search for the missing answer (13 December 2026):** "who is the bounty setter in vision quest" came back "not identified in the available coverage": the page held episode reviews naming the hunter, while the answer (Virgil Horton) sat in the series' Wikipedia and Fandom pages. The answer now opens with `gap`, a search the model names when no source states what was asked; Archer drops that attempt before any text renders, runs the search, reads up to three new pages and asks once more (one extra prompt, still inside the run's spending limit). A word-coverage check alone could not catch this: the reviews carried every word of the question. Words typed apart ("vision quest") also match a title that runs them together (VisionQuest), in ranking and in choosing pages to read. The search-again step then found one blog, which answered "Ultron" (another recap says the Client wears Ultron's face, copied from a real man; Wikipedia names Virgil Horton). So: the results' one-word spelling picks the panel's meaning ahead of Wikipedia's two-word article (the ritual); every AI run reads the subject's Wikipedia article as a page; a summary for a who/which question that rests on one site that is neither a reference work nor the site the question names is labelled "One source: … · not confirmed elsewhere", and the model is told to search to confirm such an answer and to give both readings when sources disagree or reveal a twist.
 
 ---
 

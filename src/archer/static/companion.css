@@ -754,3 +754,21 @@ html.is-max .winedge { display: none; }
   .c-open { padding: 0 9px; }
   .c-open > span, .c-find .c-kbd { display: none; }
 }
+
+/* ============================================================== tidbits */
+/* One setting drawn as a switch per card, two columns of rows on each section's panel. The
+   wrapper only carries the field for companion.js, so the sections lay out as in any pane. */
+.c-tidbits { display: contents; }
+.c-tidbits > .c-error { margin: 0 0 12px !important; }
+.c-tidbit-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 32px; }
+.c-tidbit { border-top: 1px solid var(--c-rule); }
+.c-tidbit:nth-child(-n + 2) { border-top: 0; }
+.c-tidbit .c-label label { flex-wrap: nowrap; gap: 10px; }
+.c-tidbit .c-label p { padding-left: 30px; }
+.c-tidbit .c-glyph { transition: color .15s; }
+.c-tidbit:has(.c-switch:checked) .c-glyph { color: var(--c-ok); }
+.c-tidbit:has(.c-switch:not(:checked)) .c-label label { color: var(--c-muted); }
+@media (max-width: 900px) {
+  .c-tidbit-grid { grid-template-columns: minmax(0, 1fr); }
+  .c-tidbit:nth-child(2) { border-top: 1px solid var(--c-rule); }
+}

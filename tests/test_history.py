@@ -156,6 +156,23 @@ def test_blocked_sites_disappear_and_raised_move_up(store):
     assert results[0].host == "pinterest.com" and not results[3].personal  # cached originals untouched
 
 
+
+def test_a_raised_site_does_not_lift_an_off_topic_page(store):
+    # The screenshot case: a raised Wikipedia's dog list outranked every page about the series.
+    store.set_site("wikipedia.org", "raise")
+    q = "who is the bounty setter in vision quest"
+    results = [result("https://maryandblake.com/visionquest-episode-2-review", "VisionQuest Episode 2 Review: Ultron's Advice",
+                      "Paladin takes the bounty."),
+               result("https://screenrant.com/visionquest-bounty-paladin", "VisionQuest: who put the bounty on White Vision"),
+               result("https://en.wikipedia.org/wiki/List_of_individual_dogs", "List of individual dogs - Wikipedia",
+                      "a bounty of $10,000 was offered. My Quest to Find Air Bud")]
+    for ranked in (run(Personalizer(store, Concepts()).personalize(q, results)).results,
+                   Personalizer(store, Concepts()).fast_results(q, results, rerank=True).results):
+        assert ranked[-1].host == "en.wikipedia.org"
+    # On topic, the raise still lifts it.
+    on_topic = results[:2] + [result("https://en.wikipedia.org/wiki/VisionQuest", "VisionQuest - Wikipedia")]
+    assert run(Personalizer(store, Concepts()).personalize("visionquest", on_topic)).results[0].host == "en.wikipedia.org"
+
 def test_sites_opened_after_similar_searches_rise(store):
     for q in ("27 inch monitor pixel density", "best display resolution", "1440p screen"):
         sid = store.record_search(q)
@@ -389,7 +406,10 @@ def test_home_and_results_leave_history_out(client):
     client.get("/search", params={"q": "zendaya"})
     html = client.get("/").text
     assert "home-recent" not in html and "/search?q=zendaya" not in html
-    assert 'href="/history"' not in client.get("/search", params={"q": "zendaya"}).text.split("</header>")[0]
+    # The header links to the history page but never shows what was searched before.
+    client.get("/search", params={"q": "weather tomorrow"})
+    header = client.get("/search", params={"q": "zendaya"}).text.split("</header>")[0]
+    assert 'href="/history"' in header and "weather tomorrow" not in header and "weather+tomorrow" not in header
 
 
 def test_static_model_loads_from_the_data_folder(tmp_path):

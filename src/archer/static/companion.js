@@ -97,6 +97,8 @@ document.addEventListener("DOMContentLoaded", () => {
     const kind = row.dataset.kind;
     if (kind === "cards" || kind === "choice") return $("[data-input]:checked", row)?.value ?? "";
     if (kind === "switch") return $("[data-input]", row).checked ? "true" : "false";
+    // Tidbits: one switch per card, saved as the keys switched off.
+    if (kind === "tidbits") return $$("[data-input]", row).filter(i => !i.checked).map(i => i.value).join(",");
     const input = $("[data-input]", row);
     if (kind === "secret") {
       if (row.classList.contains("is-removing")) return "";
@@ -132,6 +134,9 @@ document.addEventListener("DOMContentLoaded", () => {
         if (radio) radio.checked = true;
       } else if (row.dataset.kind === "switch") {
         $("[data-input]", row).checked = value === "true";
+      } else if (row.dataset.kind === "tidbits") {
+        const off = value.split(",");
+        for (const input of $$("[data-input]", row)) input.checked = !off.includes(input.value);
       } else if (row.dataset.kind !== "secret") {
         const input = $("[data-input]", row);
         if (input.tagName === "SELECT" && ![...input.options].some(o => o.value === value)) continue;
@@ -274,8 +279,27 @@ document.addEventListener("DOMContentLoaded", () => {
 
   // ------------------------------------------------------------- dirty state
   const savebar = $("[data-savebar]");
+  // Tidbits: the count in the pane's head, and "Edited" on each switch that differs from what is saved.
+  const renderTidbits = () => {
+    const row = rows.find(r => r.dataset.kind === "tidbits");
+    if (!row) return;
+    const saved = (fieldState("tidbits_off").value ?? "").split(",");
+    const inputs = $$("[data-input]", row);
+    for (const input of inputs) input.closest(".c-row").classList.toggle("is-dirty", input.checked === saved.includes(input.value));
+    const count = $("[data-tidbits-count]");
+    if (count) count.textContent = `${inputs.filter(i => i.checked).length} of ${inputs.length}`;
+  };
+  for (const button of $$("[data-tidbits-all]")) {
+    button.addEventListener("click", () => {
+      const group = $(`[data-tidbit-group="${CSS.escape(button.dataset.tidbitsAll)}"]`);
+      for (const input of $$("[data-input]", group)) input.checked = button.dataset.on === "1";
+      refreshDirty();
+    });
+  }
+
   const refreshDirty = () => {
     applyWhen();
+    renderTidbits();
     renderLive();
     if (!savebar) return;
     const dirty = rows.filter(isDirty);
@@ -1072,6 +1096,12 @@ document.addEventListener("DOMContentLoaded", () => {
         dot.classList.toggle("is-current", n === index);
       });
       const key = order[index];
+      const current = $("[data-step-dot].is-current");
+      $("[data-current-step]").textContent = current.textContent;
+      $("[data-step-count]").textContent = (index + 1) + " / " + steps.length;
+      $$(".step-meter i").forEach((cell, i) => cell.classList.toggle("filled", i <= index));
+      $(".setup-map canvas").dataset.matrix = key;
+      current.scrollIntoView({ inline: "nearest", block: "nearest" });
       back.hidden = index === 0 || key === "done";
       $("[data-wizard-nav]").hidden = key === "done";
       next.firstChild.textContent = key === "hello" ? "Get started" : key === "browser" ? "Finish" : "Continue";

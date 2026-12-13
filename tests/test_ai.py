@@ -156,7 +156,7 @@ def test_long_conversation_keeps_going_and_trims_oldest_turns(ai_client):
     sid, headers = prepare(ai_client, "compare loan repayment options")
     enable(ai_client, headers)
     ai = app.state.ai
-    ai.settings.ai_context_tokens = 16000  # small, so the conversation has to be trimmed to fit
+    ai.settings.ai_context_tokens = 16600  # small, so the conversation has to be trimmed to fit
     long_answer = {"kind": "paragraph", "text": "A long cited explanation. " * 40}
     parent, questions = "", []
     for turn in range(14):
@@ -866,3 +866,60 @@ def test_off_topic_and_repeated_snippets_stay_out_of_the_prompt():
     assert "S2" not in kept and "S3" not in kept and {"S1", "S4", "S5", "S6"} <= set(kept)
     terse = [e.id for e in useful_evidence(evidence[2:3], "why do cats knead")]
     assert terse == ["S3"]  # too little left: the best dropped snippet comes back
+
+
+def test_an_answer_the_sources_lack_is_searched_for_before_anything_renders(ai_client, monkeypatch):
+    # "who is the bounty setter in vision quest": the review pages named the hunter, not who hired him,
+    # and the answer said "not identified in the available coverage". The model now names a search
+    # first; Archer runs it, reads what it finds and asks again, and the first attempt never renders.
+    from archer import ai_service
+    sid, headers = prepare(ai_client)
+    enable(ai_client, headers)
+    searched = []
+    async def research(searx, query, category="general", page=1):
+        searched.append(query)
+        return SearchResponse(results=[Result("Who hired Paladin in VisionQuest", "https://example.net/visionquest-bounty",
+            "example.net", [], "The bounty on Vision was set by a named client.", ["a"])])
+    monkeypatch.setattr(ai_service, "research_search", research)
+    calls, rendered = [], []
+    async def generate(system, payload, output, accept, on_visuals=None, on_gap=None):
+        calls.append([e["url"] for e in payload["evidence"]])
+        if len(calls) == 1:
+            on_gap("VisionQuest who hired Paladin bounty")  # raises: the attempt is dropped
+            accept({"text": "Not identified in the available coverage.", "citations": ["S1"]})
+        new = next(e["id"] for e in payload["evidence"] if e["url"] == "https://example.net/visionquest-bounty")
+        block = {"kind": "summary", "text": "A named client set the bounty.", "citations": [new]}
+        accept(block)
+        return {"gap": "", "blocks": [block]}, {"prompt_tokens": 100, "completion_tokens": 40}
+    app.state.ai.provider.generate = generate
+    result = events(ai_client.post("/api/ai/runs", headers=headers, json={"snapshot": sid, "depth": "compact"}))
+    assert result[-1]["event"] == "complete", result
+    assert "VisionQuest who hired Paladin bounty" in searched
+    assert len(calls) == 2 and "https://example.net/visionquest-bounty" in calls[1]
+    blocks = [e["data"]["text"] for e in result if e["event"] == "block"]
+    assert blocks == ["A named client set the bounty."]
+    assert result[-1]["data"]["model_calls"] == 2
+
+
+def test_the_stream_parser_reads_gap_before_blocks():
+    from archer.ai_provider import JSONBlocks
+    parser = JSONBlocks()
+    assert parser.feed('{"gap":"VisionQuest who hired Pal') == [] and parser.gap is None
+    parser.feed('adin","visuals":{"show":false},"blocks":[')
+    assert parser.gap == "VisionQuest who hired Paladin"
+
+
+def test_a_remembered_balanced_starts_on_ordinary_searches_but_not_on_tools_or_site_names():
+    from types import SimpleNamespace as NS
+    from archer.ai_service import eligible
+    from archer.searxng import Result
+    page = lambda q, kind="general", hero=None, results=(), tab="all": NS(
+        q=q, tab=tab, page=1, query=NS(kind=kind), hero=NS(kind=hero) if hero else None, results=list(results))
+    assert eligible(page("what is a heat pump", "question", hero="entity"))
+    assert eligible(page("heat pump", hero="entity"))
+    assert eligible(page("visionquest ultron"))
+    assert not eligible(page("15% of 2400", hero="calc"))
+    assert not eligible(page("weather in pune", "weather", hero="weather"))
+    assert not eligible(page("heat pump", tab="images"))
+    home = Result(title="YouTube", url="https://www.youtube.com/", host="www.youtube.com", crumbs=[], content="", engines=["x"])
+    assert not eligible(page("youtube", results=[home]))

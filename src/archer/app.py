@@ -213,6 +213,9 @@ def _rate_limits() -> list[dict]:
 templates.env.globals["rate_limits"] = _rate_limits
 templates.env.globals["asset"] = _asset
 templates.env.globals["tmdb_enabled"] = lambda: bool(settings.tmdb_api_key)
+# The layout chosen in the companion app: web and news follow results_view, images and videos media_view.
+templates.env.globals["compact_view"] = lambda tab: (settings.media_view if tab in ("images", "videos")
+                                                     else settings.results_view) == "compact"
 templates.env.globals["suggest_min"] = SUGGEST_MIN
 templates.env.globals["suggest_max_length"] = SUGGEST_MAX_LENGTH
 templates.env.filters["ago"] = _ago
@@ -332,7 +335,8 @@ async def _search_page(request: Request, q: str, tab: str, p: int, full: bool, a
     early_id = history_store(request).record_search(q) if exact and not _prefetch(request) else None
     query = classify(q, settings.home_currency) if q.strip() else None
     early = None
-    if query and query.kind in {"calc", "unit", "color", "timestamp"} and tab == "all" and p == 1 and not full:
+    if query and query.kind in {"calc", "unit", "color", "timestamp"} and tab == "all" and p == 1 and not full \
+            and views.shown(query.kind):
         early = views.Hero(query.kind, query.data)
     yield templates.get_template("search.html").render(
         {"request": request, "q": " ".join(q.split()) if q.strip() else q, "tab": tab, "ai_view": full, "open_ended": True,

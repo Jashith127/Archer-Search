@@ -7,6 +7,12 @@ const { chromium } = require('playwright');
 const base = process.env.ARCHER_TEST_URL || 'http://127.0.0.1:4759';
 const queries = ['dune', 'monaco gp', 'super monaco gp', 'monaco circuit', 'weather in Bengaluru'];
 
+// The answer mode is a menu in the search bar: open it, then choose.
+const chooseMode = async (page, key) => {
+  if (await page.locator('[data-mode-menu]').isHidden()) await page.locator('[data-mode-trigger]').click();
+  await page.locator(`[data-mode-menu] [data-ai-mode=${key}]`).click();
+};
+
 (async () => {
   const browser = await chromium.launch({ executablePath: process.env.ARCHER_TEST_BROWSER });
   try {
@@ -100,14 +106,9 @@ const queries = ['dune', 'monaco gp', 'super monaco gp', 'monaco circuit', 'weat
           assert.equal(marks.length, 3);
           for (const width of [1440, 768, 390]) {
             await page.setViewportSize({ width, height: 900 });
-            const visible = page.locator('.results > [data-result]:visible');
-            const filters = page.locator('.site-options');
-            await filters.getByRole('button', { name: /chat\.deepseek/ }).click();
-            assert.equal(await visible.count(), 1);
-            assert.equal(await visible.locator('.result-title a').getAttribute('href'), 'https://chat.deepseek.com/');
-            await filters.getByRole('button', { name: /All sites/ }).click();
-            assert.equal(await visible.count(), 3);
-            assert.ok(await page.locator('[data-ai-mode=research]').isVisible());
+            assert.equal(await page.locator('.results > [data-result]:visible').count(), 3);
+            assert.equal(await page.locator('.site-index, .site-options').count(), 0);
+            assert.ok(await page.locator('[data-mode-trigger]').isVisible());
             assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
           }
           if (process.env.ARCHER_FIXTURE_PERSONAL) {
@@ -167,7 +168,7 @@ const queries = ['dune', 'monaco gp', 'super monaco gp', 'monaco circuit', 'weat
         await navigate('green screen key premiere pro');
         assert.equal(await page.locator('.ai-block').count(), 0);
         const started = await page.evaluate(() => performance.now());
-        await page.locator('[data-ai-mode=balanced]').click();
+        await chooseMode(page, 'balanced');
         await page.locator('.ai-block--summary strong', { hasText: 'Ultra Key' }).waitFor();
         const firstText = await page.evaluate(start => Math.round(performance.now() - start), started);
         await page.locator('.ai-block--steps strong', { hasText: 'Key Color' }).waitFor();
@@ -178,12 +179,12 @@ const queries = ['dune', 'monaco gp', 'super monaco gp', 'monaco circuit', 'weat
         const complete = await page.evaluate(start => Math.round(performance.now() - start), started);
         console.log(JSON.stringify({ ai: 'procedure fixture', firstText, complete }));
         await navigate('deepseek v4 pro 0813 vs glm 5.3');
-        await page.locator('[data-ai-mode=balanced]').click();
+        await chooseMode(page, 'balanced');
         await page.locator('#ai-search[data-stage=complete]').waitFor();
         assert.match(await page.locator('.ai-block--summary').innerText(), /0813.*GLM-5\.3/);
         await page.getByText('No API pricing was available for the DeepSeek snapshot.').waitFor({ state: 'attached' });
         await navigate('jaguar speed');
-        await page.locator('[data-ai-mode=balanced]').click();
+        await chooseMode(page, 'balanced');
         await page.locator('#ai-search[data-stage=complete]').waitFor();
         assert.match(await page.locator('.ai-block--summary').innerText(), /sprinter.*car/);
         console.log('PASS versioned comparison and ambiguous AI fixtures');

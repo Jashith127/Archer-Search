@@ -20,16 +20,21 @@
     {{ winctl() }}
   </header>
 
+  <aside class="setup-map">
+    <canvas data-matrix="archer" aria-hidden="true"></canvas>
+    <div class="setup-caption"><strong data-current-step>Welcome</strong><span data-step-count></span></div>
+    <div class="step-meter" aria-hidden="true">{% for step in steps %}<i></i>{% endfor %}</div>
+  </aside>
   <main class="w-main" data-scroller>
     {# ------------------------------------------------------------- hello #}
     <section class="w-step w-step--hello" data-step="hello">
       {{ pixel_mark(56, 'w-mark') }}
       <h1 class="w-greeting">Welcome to Archer</h1>
-      <p class="w-lede">A search engine that runs on your computer: clean results, answer cards, and AI only when you want it. Setup takes about two minutes, and you can change everything later.</p>
+      <p class="w-lede">Choose where results come from, what Archer remembers and when AI helps. Setup takes about two minutes.</p>
       <div class="w-facts">
-        <p class="w-fact"><b>Private</b>No account and no tracking. Settings and history stay in files on this computer.</p>
-        <p class="w-fact"><b>Your choice of results</b>DuckDuckGo with no setup, your own SearXNG, Google or Brave.</p>
-        <p class="w-fact"><b>AI only if you want it</b>DeepSeek, OpenAI, Claude, OpenRouter, local models with Ollama, or none at all.</p>
+        <p class="w-fact"><b>Private</b>Settings and history stay on this computer.</p>
+        <p class="w-fact"><b>Your choice of results</b>Choose DuckDuckGo, SearXNG, Google or Brave.</p>
+        <p class="w-fact"><b>AI only if you want it</b>Connect a provider, run a local model or skip AI.</p>
       </div>
     </section>
 

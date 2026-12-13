@@ -12,6 +12,7 @@ import logging
 import re
 import time
 from dataclasses import dataclass
+from datetime import date, datetime, timezone
 
 import httpx
 
@@ -42,7 +43,20 @@ class Price:
         return round((3 * self.input + self.output) / 4, 4)
 
 
+@dataclass(frozen=True)
+class Listing:
+    """One model as OpenRouter lists it: enough for a card when Epoch hasn't benchmarked it yet."""
+    id: str            # "openai/gpt-6.3-astra"
+    name: str          # "GPT-6.3 Astra"
+    org: str           # "OpenAI", from the listing's "OpenAI: …" prefix
+    created: date | None
+    context: int | None  # tokens
+    description: str
+    price: Price
+
+
 _table: dict[tuple, Price] | None = None
+_listings: dict[tuple, Listing] = {}  # exact name tokens -> listing, filled with _table
 _loaded_at = 0.0
 _failed_at = 0.0
 _refresh: asyncio.Task | None = None
@@ -82,8 +96,70 @@ def _parse(blob: bytes) -> dict[tuple, Price]:
     return table
 
 
+def model_tokens(text: str) -> tuple:
+    """A model name as its words and numbers, in order: "GPT-6.3 Astra" -> ("gpt", "6", "3", "astra")."""
+    return tuple(re.findall(r"[a-z]+|\d+", text.casefold()))
+
+
+def _parse_listings(blob: bytes) -> dict[tuple, Listing]:
+    """Paid, current listings by their exact name tokens. Batch and free variants are the same model."""
+    out: dict[tuple, Listing] = {}
+    for m in json.loads(blob)["data"]:
+        ident = m.get("id", "")
+        if ":" in ident or "/" not in ident:
+            continue
+        price = _price(m)
+        if not price:
+            continue
+        display = m.get("name") or ident
+        org, _, name = display.rpartition(": ")
+        name = re.sub(r"\s*\([^)]*\)$", "", name).strip() or ident.split("/")[-1]
+        try:
+            created = datetime.fromtimestamp(int(m["created"]), timezone.utc).date()
+        except (KeyError, TypeError, ValueError, OverflowError, OSError):
+            created = None
+        context = m.get("context_length")
+        listing = Listing(ident, name, org.strip() or ident.split("/")[0], created,
+                          context if isinstance(context, int) and context > 0 else None,
+                          " ".join(str(m.get("description") or "").split()), price)
+        for k in {model_tokens(name), model_tokens(ident.split("/")[-1])}:
+            if k:
+                out.setdefault(k, listing)
+    return out
+
+
+def _price(m: dict) -> Price | None:
+    try:
+        pricing = m["pricing"]
+        cached = float(pricing.get("input_cache_read") or 0) * 1e6
+        price = Price(round(float(pricing["prompt"]) * 1e6, 4), round(float(pricing["completion"]) * 1e6, 4),
+                      round(cached, 4) or None)
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return None
+    return price if price.input > 0 or price.output > 0 else None
+
+
+def _load_cache() -> None:
+    global _table, _listings, _loaded_at
+    try:
+        blob = CACHE_FILE.read_bytes()
+        _table, _listings, _loaded_at = _parse(blob), _parse_listings(blob), CACHE_FILE.stat().st_mtime
+    except (OSError, ValueError, KeyError, TypeError):
+        _table = None
+
+
+def listing(text: str, filler: set[str] = frozenset()) -> Listing | None:
+    """The listing a search names exactly, after framing words ("release date", "openai") are dropped.
+    Needs a number in the name, so a bare "gpt" or "claude" never picks one model."""
+    tokens = model_tokens(text)
+    core = tuple(t for t in tokens if t not in filler) or tokens
+    if not any(t.isdigit() for t in core):
+        return None
+    return _listings.get(core)
+
+
 async def _refresh_now(client: httpx.AsyncClient) -> None:
-    global _table, _loaded_at, _failed_at
+    global _table, _listings, _loaded_at, _failed_at
     try:
         resp = await client.get(URL, timeout=20)
         resp.raise_for_status()
@@ -92,7 +168,7 @@ async def _refresh_now(client: httpx.AsyncClient) -> None:
         tmp = CACHE_FILE.with_suffix(".tmp")
         tmp.write_bytes(resp.content)
         tmp.replace(CACHE_FILE)
-        _table, _loaded_at = table, time.time()
+        _table, _listings, _loaded_at = table, _parse_listings(resp.content), time.time()
     except (httpx.HTTPError, OSError, ValueError, KeyError, TypeError) as exc:
         log.warning("openrouter price refresh failed: %s", type(exc).__name__)
         _failed_at = time.monotonic()
@@ -102,12 +178,9 @@ async def _refresh_now(client: httpx.AsyncClient) -> None:
 
 async def ensure(client: httpx.AsyncClient, wait: float = 3) -> dict[tuple, Price]:
     """Price table keyed by `key(name)`. Never raises; empty means no prices (charts fall back to dates)."""
-    global _table, _loaded_at, _refresh
+    global _refresh
     if _table is None and CACHE_FILE.exists():
-        try:
-            _table, _loaded_at = _parse(CACHE_FILE.read_bytes()), CACHE_FILE.stat().st_mtime
-        except (OSError, ValueError, KeyError, TypeError):
-            _table = None
+        _load_cache()
     stale = _table is None or time.time() - _loaded_at > MAX_AGE
     if stale and not (_failed_at and time.monotonic() - _failed_at < RETRY) and (_refresh is None or _refresh.done()):
         _refresh = asyncio.create_task(_refresh_now(client))
@@ -132,11 +205,9 @@ def exact_price(name: str) -> Price | None:
 def cached_price(model: str) -> Price | None:
     """A model's price from the cached list, without network. "claude-haiku-5-5" and
     "anthropic/claude-haiku-5.5" name the same model, so dashed versions are tried dotted too."""
-    global _table, _loaded_at
     if _table is None and CACHE_FILE.exists():
-        try:
-            _table, _loaded_at = _parse(CACHE_FILE.read_bytes()), CACHE_FILE.stat().st_mtime
-        except (OSError, ValueError, KeyError, TypeError):
+        _load_cache()
+        if _table is None:
             return None
     name = model.split("/")[-1]
     for variant in (name, re.sub(r"(\d)-(\d)(?!\d)", r"\1.\2", name)):

@@ -16,6 +16,7 @@ from archer import __version__, chatgpt_auth, claude_cli, companion, websearch
 from archer.ai_provider import ACCOUNTS, PROVIDERS, AIError, readiness, resolve
 from archer.ai_routes import guard, service as ai_service, set_cookie
 from archer.config import DATA_DIR, ROOT, settings
+from archer import tidbits
 from archer.settings_service import SECTIONS_ORDER, SPECS, SettingsError, SettingsService, apply_runtime, check_connection
 
 router = APIRouter()
@@ -100,7 +101,7 @@ def page_context(request):
     intro = {key: (title, text, [s for s in SPECS if s.section == key]) for key, title, text in SECTIONS_ORDER}
     current = state(request)
     return session, {"intro": intro, "items": {f["name"]: f for f in current["fields"]}, "state": current, "csrf": session.csrf,
-        "ai_providers": PROVIDERS, "search_labels": websearch.LABELS,
+        "ai_providers": PROVIDERS, "search_labels": websearch.LABELS, "tidbits": tidbits,
         "search_url": f"{settings.base_url}/search?q=%s", "suggest_url": f"{settings.base_url}/suggest?q=%s",
         "fallback_search_url": f"http://127.0.0.1:{settings.port}/search?q=%s"}
 

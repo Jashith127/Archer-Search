@@ -3,6 +3,7 @@
 {% from "pixel_mark.html" import pixel_mark %}
 {% block title %}{% if q %}{{ q }} · {% endif %}History · Archer{% endblock %}
 {% block body_class %}serp history-body{% endblock %}
+{% block workspace %}{% include "workspace_assets.html" %}{% endblock %}
 {% block body %}
 {% set PREF = {1: "raise", -1: "lower", -2: "block"} %}
 {% set SITE_STATES = [("raise", "Raise", "h-up"), ("", "Normal", "h-dot"), ("lower", "Lower", "h-down"), ("block", "Block", "h-block")] %}
@@ -17,7 +18,7 @@
 
 <header class="top">
   <div class="wrap top-inner">
-    <a class="brand" href="/" aria-label="Archer home">{{ pixel_mark(32) }}</a>
+    <a class="brand" href="/" aria-label="Archer home">{{ pixel_mark(32) }}<b>Archer</b></a>
     <form class="searchbar history-search" action="/history" method="get" role="search">
       <svg class="searchbar-lead" aria-hidden="true"><use href="#u-clock"/></svg>
       <input name="q" value="{{ q }}" maxlength="300" autocomplete="off" spellcheck="false" aria-label="Search your history" placeholder="Search your history by meaning, like “screen for my laptop”">
@@ -30,14 +31,24 @@
 </header>
 
 <main class="wrap page h-page" data-history-page data-csrf="{{ csrf }}">
+ {% if not q and days %}
+ <nav class="date-index" aria-label="Jump to day">
+   <a href="/" class="back-web"><svg aria-hidden="true"><use href="#i-globe"/></svg>Web search</a>
+   <h2>Jump to day</h2>
+   {% for label, entries in days %}
+   <a href="#day-{{ loop.index }}" data-jump>{{ label }}<span aria-hidden="true">{% for e in entries[:12] %}<i></i>{% endfor %}</span></a>
+   {% endfor %}
+   {% if top_sites or prefs %}<a href="#sites">Site preferences</a>{% endif %}
+ </nav>
+ {% endif %}
  <div class="h-layout">
   <section class="h-head">
     {% if q %}
-    <h1 class="sr-only">Searches like {{ q }}</h1>
+    <h1>Searches like “{{ q }}”</h1>
     <a class="h-back" href="/history"><svg aria-hidden="true"><use href="#u-chevron"/></svg>All history</a>
-    <p class="h-count-line">{% if matched %}<strong>{{ matched }}</strong> match{{ "es" if matched != 1 }} for “{{ q }}”, closest first{% else %}No matches for “{{ q }}”{% endif %}</p>
+    <p class="h-count-line">{% if matched %}<strong>{{ matched }}</strong> match{{ "es" if matched != 1 }}, closest first{% else %}No matches yet. Try fewer words, or <a href="/history">browse every day</a>.{% endif %}</p>
     {% else %}
-    <h1 class="sr-only">History</h1>
+    <h1>Search history</h1>
     <p class="h-count-line">
       {%- if stats.searches -%}
       <strong>{{ "{:,}".format(stats.searches) }}</strong> search{{ "es" if stats.searches != 1 }} and <strong>{{ "{:,}".format(stats.clicks) }}</strong> page{{ "s" if stats.clicks != 1 }} opened{% if stats.since_text %} {{ stats.since_text }}{% endif %}
@@ -105,7 +116,7 @@
     </div>
 
     {% for label, entries in days %}
-    <section class="h-day" aria-label="{{ label }}">
+    <section id="day-{{ loop.index }}" class="h-day" aria-label="{{ label }}">
       {% if not q %}<h2 class="h-day-title">{{ label }}<span class="h-day-n">{{ entries|length }}</span></h2>{% endif %}
       <ol class="h-list{% if q %} h-list--matches{% endif %}">
         {% for e in entries %}

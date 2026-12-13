@@ -164,11 +164,21 @@ class JSONBlocks:
         self.text = ""
         self.position = None
         self.visuals = None
+        self.gap = None
 
     def feed(self, text):
         self.text += text
         if len(self.text) > 100_000:
             raise AIError("The provider response exceeded its limit.")
+        if self.position is None and self.gap is None:
+            # "gap" comes first: a search for the answer the sources don't hold, read before any block.
+            match = re.search(r'"gap"\s*:\s*', self.text)
+            if match:
+                try:
+                    item, _ = json.JSONDecoder().raw_decode(self.text, match.end())
+                    self.gap = item if isinstance(item, str) else ""
+                except ValueError:
+                    pass
         if self.position is None and self.visuals is None:
             match = re.search(r'"visuals"\s*:\s*', self.text)
             if match:
@@ -323,20 +333,20 @@ class Provider:
 
     # ------------------------------------------------------------ answering
 
-    async def generate(self, system, payload, max_output, on_block=None, on_visuals=None):
+    async def generate(self, system, payload, max_output, on_block=None, on_visuals=None, on_gap=None):
         ok, message = readiness(self.settings)
         if not ok:
             raise AIError(message)
         r = resolve(self.settings)
         user = json.dumps(payload, ensure_ascii=False)
         if r.info.protocol == "claude_cli":
-            return await self._finish(self._stream_cli(r, system, user), on_block, on_visuals)
+            return await self._finish(self._stream_cli(r, system, user), on_block, on_visuals, on_gap)
         stream = {"anthropic": self._stream_anthropic, "ollama": self._stream_ollama,
                   "chatgpt": self._stream_chatgpt}.get(r.info.protocol, self._stream_openai)
         timeout = 180 if r.info.protocol == "ollama" else 45
-        return await self._with_client(timeout, lambda client: self._finish(stream(client, r, system, user, max_output), on_block, on_visuals))
+        return await self._with_client(timeout, lambda client: self._finish(stream(client, r, system, user, max_output), on_block, on_visuals, on_gap))
 
-    async def _finish(self, chunks, on_block, on_visuals):
+    async def _finish(self, chunks, on_block, on_visuals, on_gap=None):
         """Feed streamed text into the block parser; the stream yields (text, usage, finish)."""
         parser, usage, finish = JSONBlocks(), {}, None
         async for text, chunk_usage, chunk_finish in chunks:
@@ -346,7 +356,11 @@ class Provider:
             if not text:
                 continue
             seen = parser.visuals is not None
-            for block in parser.feed(text):
+            asked = parser.gap is not None
+            blocks = parser.feed(text)
+            if not asked and parser.gap is not None and on_gap:
+                on_gap(parser.gap)  # may raise to abandon this answer before any block renders
+            for block in blocks:
                 if on_block:
                     on_block(block)
             if not seen and parser.visuals is not None and on_visuals:

@@ -10,11 +10,12 @@
     set now; its settings follow as sections, a label column beside one flat panel. -#}
 {% macro page_head(key, title) -%}
 <header class="c-head">
-  <h1 id="h-{{ key }}">{{ title }}</h1>
+  <div class="pane-title"><h1 id="h-{{ key }}">{{ title }}</h1>
+  {% if key != "overview" %}<a href="#overview" class="pane-home">Overview {{ icon("#c-next") }}</a>{% endif %}</div>
   {% if caller is defined %}{{ caller() }}{% endif %}
 </header>
 {%- endmacro %}
-{% set tabs = [("overview", "Home", "#c-home"), ("search", "Search", "#c-search"), ("ai", "AI answers", "#u-sparkle"), ("personal", "Personal", "#u-user"),
+{% set tabs = [("overview", "Home", "#c-home"), ("search", "Search", "#c-search"), ("ai", "AI answers", "#u-sparkle"), ("personal", "Personal", "#u-user"), ("tidbits", "Tidbits", "#u-layers"),
   ("startup", "Startup", "#c-power"), ("browser", "Browser", "#c-browser"), ("connections", "Connections", "#u-link"), ("data", "Privacy", "#u-shield")] %}
 {% set ready_in = state.app.browsers|selectattr("archer")|selectattr("archer.state", "equalto", "ready")|list %}
 {% set suggest_names = {"searxng": "Your SearXNG", "duckduckgo": "DuckDuckGo", "google": "Google", "off": "Nowhere"} %}
@@ -40,6 +41,7 @@
     {% endfor %}
   </ul>
   <div class="c-side-foot">
+    <canvas data-matrix="field" aria-hidden="true"></canvas>
     <a class="c-nav-item" href="/app/welcome" title="Run setup again"><svg aria-hidden="true"><use href="#c-restart"/></svg><span>Run setup again</span></a>
     <p class="c-version">Archer {{ state.system.version }}</p>
   </div>
@@ -61,6 +63,8 @@
 
     {#- The route a search takes, from the address bar to an AI answer. Each hop says how it is set
         and opens its pane; the cells between two hops light when both ends are working. -#}
+    <div class="route-map">
+    <div class="route-caption"><h2>Search path</h2><p>Open any stage to change how it works.</p></div>
     <ol class="c-route" aria-label="How a search travels">
       <li class="c-hop">
         <a href="#browser">
@@ -96,6 +100,7 @@
         </a>
       </li>
     </ol>
+    </div>
 
     {% call sec("AI use today", "Totals reset at 00:00 UTC. Limits are under AI answers.") %}
     <div class="c-usage" data-usage>
@@ -139,6 +144,11 @@
     {% call sec("Results", "Fallback, filtering and the language results are in.") %}
     <div class="c-list">
       {% for name in ("search_fallback", "safesearch", "search_language") %}{{ named(name, intro, items, "-search") }}{% endfor %}
+    </div>
+    {% endcall %}
+    {% call sec("Layout", "How much each result shows. Applies to every search; Archer remembers it here rather than on the results page.") %}
+    <div class="c-list">
+      {% for name in ("results_view", "media_view") %}{{ named(name, intro, items, "-search") }}{% endfor %}
     </div>
     {% endcall %}
     {% call sec("Suggestions", "What appears under the address bar as you type.") %}
@@ -218,6 +228,34 @@
     {% call sec("Home and language", "Used for weather, local time, prices and regional results when a search doesn't say.") %}
     <div class="c-list">{{ section_fields("personal", intro, items) }}</div>
     {% endcall %}
+  </section>
+
+  {# ------------------------------------------------------------ tidbits #}
+  {#- One setting, tidbits_off, drawn as a switch per card. The wrapper carries the field so
+      companion.js reads every switch in both sections as one value: the keys switched off. -#}
+  {% set t_item = items.tidbits_off %}
+  {% set t_off = (t_item.value or "").split(",") %}
+  {% set t_on = tidbits.TIDBITS|rejectattr("key", "in", t_off)|list|length %}
+  <section class="c-pane" data-pane="tidbits" aria-labelledby="h-tidbits" hidden>
+    {% call page_head("tidbits", "Tidbits") %}
+    <p class="c-head-sub"><b data-tidbits-count>{{ t_on }} of {{ tidbits.TIDBITS|length }}</b> on. {{ intro.tidbits[1] }}</p>
+    {% endcall %}
+    <div class="c-tidbits" data-field="tidbits_off" data-kind="tidbits"{% if t_item.locked %} data-locked{% endif %}>
+      <p class="c-error" data-error role="alert" hidden></p>
+      {% for group, title, text in tidbits.GROUPS %}
+      {% call sec(title, text) %}
+      <div class="c-tidbit-grid" data-tidbit-group="{{ group }}">
+        {% for t in tidbits.TIDBITS if t.group == group %}
+        <div class="c-row c-row--switch c-tidbit">
+          <div class="c-label"><label for="t-{{ t.key }}">{{ icon("#" ~ t.icon) }}{{ t.label }}</label><p>{{ t.help }}</p></div>
+          <div class="c-control"><input type="checkbox" role="switch" class="c-switch" id="t-{{ t.key }}" value="{{ t.key }}" data-input{% if t.key not in t_off %} checked{% endif %}{% if t_item.locked %} disabled{% endif %}></div>
+        </div>
+        {% endfor %}
+      </div>
+      {% if not t_item.locked %}<div class="c-stat-actions"><button type="button" class="c-button" data-tidbits-all="{{ group }}" data-on="1">Turn all on</button><button type="button" class="c-button c-button--quiet" data-tidbits-all="{{ group }}" data-on="0">Turn all off</button></div>{% endif %}
+      {% endcall %}
+      {% endfor %}
+    </div>
   </section>
 
   {# ------------------------------------------------------------ startup #}

@@ -251,6 +251,22 @@ async def _find_page(client: httpx.AsyncClient, candidate: str, allow_suggestion
 
 matches = _matches  # public: views uses it to read which meaning the web results are about
 
+
+async def article_text(client: httpx.AsyncClient, title: str, chars: int = 24000) -> dict | None:
+    """An article's plain text (plot, cast, background), for the AI to read as a source. One request;
+    follows redirects; None for a missing page or a disambiguation page."""
+    data = await _get(client, WP_API, action="query", format="json", formatversion=2, redirects=1,
+                      prop="extracts|info|pageprops", explaintext=1, inprop="url", ppprop="disambiguation",
+                      titles=title)
+    page = next(iter(data.get("query", {}).get("pages", [])), None)
+    if not page or page.get("missing") or "disambiguation" in page.get("pageprops", {}):
+        return None
+    text = (page.get("extract") or "").strip()
+    if len(text) < 200:
+        return None
+    return {"title": page["title"], "url": page.get("fullurl") or "https://en.wikipedia.org/wiki/" + page["title"].replace(" ", "_"),
+            "text": text[:chars]}
+
 _NAMESPACES = ("Special:", "Category:", "File:", "Help:", "Wikipedia:", "Talk:", "Template:", "Portal:", "User:", "Draft:")
 
 

@@ -3,6 +3,7 @@ import asyncio
 import copy
 from dataclasses import dataclass, field
 import hashlib
+import inspect
 import json
 from pathlib import Path
 import re
@@ -21,10 +22,11 @@ from archer.searxng import research_search
 from archer.ai_budget import Budget
 from archer.ai_provider import AIError, Provider, readiness, resolve
 from archer.ai_tools import Toolbox, schemas
-from archer.evidence import (from_view, now, add, product_facts, public_url,
+from archer.evidence import (from_view, now, add, card_preview, product_facts, public_url,
                              sent_ids, snippet_only, preview)
-from archer.sources import aimodels, modelprices, products
+from archer.sources import aimodels, modelprices, products, wiki
 from archer.fetcher import PageReader
+from archer.quality import joined_pairs, joined_spelling, site_label, with_compounds
 
 
 class Cell(BaseModel):
@@ -52,13 +54,20 @@ class Block(BaseModel):
     items: list[Cell] = Field(default_factory=list, max_length=12)
     pros: list[Cell] = Field(default_factory=list, max_length=8)
     cons: list[Cell] = Field(default_factory=list, max_length=8)
-    # Set by Archer, never by the model: "excerpts" marks a summary whose cited pages weren't opened.
-    basis: Literal["", "excerpts"] = ""
+    # Set by Archer, never by the model: "excerpts" marks a summary whose cited pages weren't opened;
+    # "single" one whose every citation is one site that isn't a reference work, named in basis_source.
+    basis: Literal["", "excerpts", "single"] = ""
+    basis_source: str = ""
 
 
 ANSWER_PROMPT = """You are Archer, a personal search engine with source-backed cards and precise tools.
-Return JSON only, keys in this order: {"visuals":{...},"blocks":[...],"followups":["..."]}.
+Return JSON only, keys in this order: {"gap":"","visuals":{...},"blocks":[...],"followups":["..."]}.
 No markdown fences or HTML. Omit unused fields.
+GAP first: if no source states the direct answer to what is asked, "gap" is one search query (under
+12 words, names spelled as the sources do) that would find it; Archer searches, reads and asks again.
+Never answer "not identified" when a search could settle it. Also set it when one site alone
+states the answer and isn't a reference work or the official source: a query to confirm it. Else "".
+If sources disagree on the answer, or one reveals a twist (a disguise, an alias), say so with both.
 
 WHEN AND WHERE. "today" is the reader's date and "home" their country and currency. Anything dated
 before today is past: never call it upcoming, new or this year's unless the evidence says so for
@@ -230,7 +239,7 @@ TURN_CHARS = 700  # characters kept from each earlier answer
 # previously-saved answer unrepresentative. Entries saved by an older version
 # are ignored rather than replayed, so new behaviour is never masked by a stale
 # cached answer.
-ANSWER_CACHE_VERSION = 5
+ANSWER_CACHE_VERSION = 7  # 7: answers written before the full Wikipedia article sat beside its panel
 
 # D-C. Retrieval and planning are bounded by a wall-clock budget. Answer generation
 # is deliberately NOT inside this budget: once Archer starts writing an answer it
@@ -252,6 +261,10 @@ COMPACT_SEARCHES = 1
 # Wall-clock cap on Balanced's gap search plus its reads, inside the retrieval budget: past it the
 # answer is written from what has arrived rather than the whole run timing out.
 GAP_SECONDS = 4.0
+
+
+class _GapSearch(Exception):
+    """Raised from the answer stream when the model names a search for the answer it lacks."""
 
 
 class RunClock:
@@ -290,15 +303,22 @@ def _recoverable(exc) -> str:
     return next((key for key, _ in _RECOVERABLE if key in message), "")
 
 
+# Answers a tool on the page already gives in full: Balanced adds nothing to them.
+TOOL_ANSWERS = {"calc", "unit", "currency", "color", "timestamp", "random", "timer", "metronome", "finance",
+                "solve", "graph", "track", "weather", "time", "sun", "define", "translate", "crypto"}
+
+
 def eligible(view):
+    """Whether a remembered Balanced starts by itself on this page. Any ordinary search does, panel or
+    not, once Balanced is your choice; tool answers and a search that is only a site's name don't."""
     if view.tab != "all" or view.page != 1:
         return False
-    q = view.q.lower()
-    task = bool(re.search(r"\b(compare|versus|vs|why|should|difference|tradeoffs|recommend|best .* for)\b", q)
-                or procedure(q) or re.fullmatch(r"[\w -]+ speed", q))
-    if view.hero and view.hero.kind not in ("answer",):
-        return task and view.query.kind in ("general", "question", "howto")
-    return task or view.query.kind in ("question", "howto")
+    if view.query.kind not in ("general", "question", "howto"):
+        return False
+    if view.hero and view.hero.kind in TOOL_ANSWERS:
+        return False
+    from .views import navigation_target
+    return not navigation_target(view.q, view.results or [])
 
 
 @dataclass
@@ -440,7 +460,8 @@ class AIService:
         return {"csrf": session.csrf, "configured": readiness(self.settings)[0],
             "consent": self.consent, "default_mode": self.mode, "model": provider.model, "provider": provider.info.label,
             "snapshot": snap.id if snap else "", "eligible": bool(snap and snap.auto),
-            "sources": [{"id": e.id, "title": e.title, "url": e.url, "kind": e.kind} for e in snap.evidence] if snap else []}
+            "sources": [{"id": e.id, "title": card_preview(e.title, e.text)[0] if e.kind == "card" else e.title,
+                         "url": e.url, "kind": e.kind} for e in snap.evidence] if snap else []}
 
     def start(self, session, snapshot_id, depth, automatic=False, parent_id="", question="", selected=None, regenerate=False):
         snap = self.snapshots.get(snapshot_id)
@@ -630,6 +651,7 @@ class AIService:
                         await toolbox.call("read_url", json.dumps({"url": link}))
                     except (ValueError, KeyError, httpx.HTTPError, OSError, TimeoutError):
                         run.emit("notice", {"text": "Couldn't read " + (urlsplit(link).hostname or "the linked page") + "; the answer can't describe it."})
+                await self.subject_article(run)
                 if not run.evidence and run.depth == "compact" and not weather_task(run.question):
                     # No pool to draw on (a fresh question, or the page's search failed): go and search.
                     # A weather task is answered by its forecast card below instead.
@@ -795,24 +817,27 @@ class AIService:
                 # same rendered output, a fraction of the bytes.
                 run.emit("sources", {"sources": [preview(e) for e in run.evidence]})
                 run.emit("status", {"stage": "writing", "text": "Connecting the evidence"})
-                output = min(700 if run.depth == "compact" else self.settings.ai_answer_tokens, limits["output_limit"]-limits["output"])
-                # Shrink to fit the turn's budget instead of failing: shorter source text first, then the
-                # oldest conversation turns, then fewer sources.
-                chars, keep, count = (1100 if run.depth == "compact" else 2800), len(run.turns), 10
-                while True:
-                    payload = self.context(run, outcomes, selected, chars=chars, keep=keep, count=count)
-                    inputs = len(json.dumps(payload, ensure_ascii=False).encode()) + len(ANSWER_PROMPT.encode()) + 400
-                    if self.fits(limits, inputs, output):
-                        break
-                    if chars > 350:
-                        chars //= 2
-                    elif keep:
-                        keep -= max(1, keep // 2)
-                    elif count > 3:
-                        count -= 2
-                    else:
-                        break  # the budget check below reports it
-                toolbox.text_budget = chars
+                def fitted():
+                    output = min(700 if run.depth == "compact" else self.settings.ai_answer_tokens, limits["output_limit"]-limits["output"])
+                    # Shrink to fit the turn's budget instead of failing: shorter source text first, then the
+                    # oldest conversation turns, then fewer sources.
+                    chars, keep, count = (1100 if run.depth == "compact" else 2800), len(run.turns), 10
+                    while True:
+                        payload = self.context(run, outcomes, selected, chars=chars, keep=keep, count=count)
+                        inputs = len(json.dumps(payload, ensure_ascii=False).encode()) + len(ANSWER_PROMPT.encode()) + 400
+                        if self.fits(limits, inputs, output):
+                            break
+                        if chars > 350:
+                            chars //= 2
+                        elif keep:
+                            keep -= max(1, keep // 2)
+                        elif count > 3:
+                            count -= 2
+                        else:
+                            break  # the budget check below reports it
+                    toolbox.text_budget = chars
+                    return payload, inputs, output
+                payload, inputs, output = fitted()
                 reservation = self.budget.reserve(limits, inputs, output)
                 blocks = []
                 omitted = []
@@ -824,7 +849,7 @@ class AIService:
                             run.emit("visuals", judged)
                 def accept(raw):
                     try:
-                        block = validate_block(raw, run.evidence, first=not blocks,
+                        block = validate_block(raw, run.evidence, first=not blocks, question=run.question,
                                                allowed=getattr(run, "sent", None))
                     except AIError as exc:
                         # Recoverable failures drop one section; the rest of a
@@ -848,14 +873,33 @@ class AIService:
             # Archer cut off an answer it has already begun writing.
             clock.mark("t_generate_start")
             model_calls += 1
-            answer, usage = await self.provider.generate(ANSWER_PROMPT, payload, output, accept, on_visuals=judge)
-            self.budget.settle(limits, reservation, usage)
+            # The model says first ("gap") when no source holds the answer. Archer then drops that
+            # attempt before any of it renders, searches for what it named, reads the new pages and
+            # asks once more, instead of publishing "not identified in the available coverage".
+            wanted = {}
+            def gap(query):
+                query = " ".join(str(query).split())[:200]
+                if query and not wanted and not blocks:
+                    wanted["query"] = query
+                    raise _GapSearch()
+            options = {"on_gap": gap} if "on_gap" in inspect.signature(self.provider.generate).parameters else {}
+            try:
+                answer, usage = await self.provider.generate(ANSWER_PROMPT, payload, output, accept, on_visuals=judge, **options)
+                self.budget.settle(limits, reservation, usage)
+            except _GapSearch:
+                # The abandoned stream billed its prompt and a few words, not the whole reservation.
+                self.budget.settle(limits, reservation, {"prompt_tokens": inputs, "completion_tokens": 60})
+                payload, inputs, output = await self.answer_gap(run, toolbox, wanted["query"], limits, inputs, fitted)
+                reservation = self.budget.reserve(limits, inputs, output)
+                model_calls += 1
+                answer, usage = await self.provider.generate(ANSWER_PROMPT, payload, output, accept, on_visuals=judge)
+                self.budget.settle(limits, reservation, usage)
             clock.mark("t_generate_done")
             judge(answer.get("visuals"))
             if not blocks or answer.get("blocks") != blocks:
                 # Compare normalized blocks; optional fields can be omitted in provider output.
                 kept = [b for b in answer.get("blocks", []) if b not in omitted]
-                normalized = [validate_block(b, run.evidence, first=not i, allowed=getattr(run, "sent", None))
+                normalized = [validate_block(b, run.evidence, first=not i, allowed=getattr(run, "sent", None), question=run.question)
                               for i, b in enumerate(kept)]
                 if normalized != blocks:
                     raise AIError("The provider returned inconsistent answer blocks.")
@@ -931,6 +975,64 @@ class AIService:
                 result.content or "Search result title only: " + result.title,
                 engines=result.engines, published=result.date,
                 thumbnail=public_url(result.thumbnail))
+
+    async def subject_article(self, run):
+        """Read the Wikipedia article about what the question names, as a source. Who sets a bounty
+        in a series, what happens in a book, who plays whom: the article's plot and cast hold it,
+        while the page's results may be reviews that circle it. The subject is the name the results
+        spell as one word ("vision quest" -> VisionQuest), else the panel's article. One request."""
+        titles = [e.title for e in run.evidence if e.kind in ("excerpt", "discussion", "page")]
+        name = joined_spelling(run.question, titles)
+        if not name:
+            card = next((e for e in run.evidence if e.kind == "card" and "wikipedia.org/wiki/" in e.url), None)
+            name = wiki.article_title(card.url) if card else ""
+        if not name or any(e.kind == "page" and "wikipedia.org/wiki/" in e.url
+                           and wiki.article_title(e.url).casefold() == name.casefold() for e in run.evidence):
+            return
+        try:
+            async with asyncio.timeout(3):
+                article = await wiki.article_text(self.ext, name)
+        except (TimeoutError, httpx.HTTPError, OSError, ValueError):
+            return
+        if not article:
+            return
+        run.emit("status", {"stage": "reading", "text": "Reading Wikipedia on " + article["title"]})
+        limitation = "Wikipedia article text; details of current shows and events can change as they air."
+        prior = next((e for e in run.evidence if e.url == public_url(article["url"])), None)
+        if prior and prior.kind in ("excerpt", "discussion"):
+            prior.kind, prior.text, prior.verified, prior.limitation = "page", article["text"], True, limitation
+        elif not prior or prior.kind == "card":
+            # The panel holds only the article's opening summary; the plot and cast are further in.
+            add(run.evidence, "Wikipedia · " + article["title"], article["url"], article["text"],
+                kind="page", limitation=limitation, distinct=bool(prior))
+
+    async def answer_gap(self, run, toolbox, query, limits, spent, fitted):
+        """The model's own search for an answer its sources didn't hold: search, read the best new
+        pages, and rebuild the prompt. The turn gets room for this one extra prompt (`spent`, the
+        abandoned one); the run's spending limit still applies when it is reserved."""
+        run.emit("status", {"stage": "gathering", "text": "Searching for the missing answer"})
+        try:
+            async with asyncio.timeout(2 * GAP_SECONDS):
+                toolbox.searches += 1
+                response = await research_search(self.searx, query, "general", 1)
+                before = len(run.evidence)
+                for result in response.results[:6]:
+                    add(run.evidence, result.title, result.url,
+                        result.content or "Search result title only: " + result.title,
+                        engines=result.engines, published=result.date,
+                        thumbnail=public_url(result.thumbnail))
+                found = run.evidence[before:]
+                run.emit("status", {"stage": "reading", "text": "Reading what the search found"})
+                done = len(toolbox.reads - getattr(toolbox, "failed", set()))
+                await toolbox.read([e.id for e in ranked_evidence(found, query)
+                    if e.kind in ("excerpt", "discussion")], maximum=done + 3, backfill=True)
+        except (TimeoutError, httpx.HTTPError, OSError, ValueError):
+            pass  # answer from what arrived
+        await self.subject_article(run)  # the new titles may name the subject ("VisionQuest")
+        run.emit("sources", {"sources": [preview(e) for e in run.evidence]})
+        run.emit("status", {"stage": "writing", "text": "Connecting the evidence"})
+        limits["input_limit"] += spent
+        return fitted()
 
     async def gap_search(self, run, toolbox):
         """Searches Archer makes itself, with no model call, when the evidence doesn't cover the question.
@@ -1120,7 +1222,7 @@ def _lift_ids(node, known):
     return out
 
 
-def validate_block(raw, evidence, first=False, allowed=None):
+def validate_block(raw, evidence, first=False, allowed=None, question=""):
     """Validate and normalize one answer block against the evidence the model was
     actually shown.
 
@@ -1135,7 +1237,7 @@ def validate_block(raw, evidence, first=False, allowed=None):
     """
     known = set(allowed) if allowed is not None else {e.id for e in evidence}
     block = Block.model_validate(_lift_ids(raw, known))
-    block.basis = ""
+    block.basis, block.basis_source = "", ""
     if block.kind == "inference":
         # The UI labels it "Archer's take"; a model that writes the label too doubles it.
         block.text = re.sub(r"^\s*(?:\*\*)?archer'?s take(?:\*\*)?\s*[:.\-]\s*", "", block.text, flags=re.I)
@@ -1164,6 +1266,9 @@ def validate_block(raw, evidence, first=False, allowed=None):
             # bottom line (only "Archer's take", which reads as a verdict against the evidence), so it
             # stays, marked as resting on search excerpts; the reader sees that label.
             block.basis = "excerpts"
+        elif block.kind == "summary" and (site := lone_site(block.citations, evidence, question)):
+            # One blog said it and nothing else confirms it: the reader sees whose word it is.
+            block.basis, block.basis_source = "single", site
     block.text = limit_marks(block.text, 1 if block.kind in ("summary", "callout") else 2)
     if block.kind == "verdict" and block.citations:
         check_numbers(block.text, block.citations, evidence)
@@ -1553,6 +1658,7 @@ def useful_evidence(evidence, question, selected=()):
     dropped ones come back, so a terse question still gets context.
     """
     terms, seen, kept, dropped = evidence_terms(question), set(), [], []
+    pairs = joined_pairs(question)
     # Pin explicit comparisons before the context budget slices the list.
     ranked = ranked_evidence(evidence, question)
     for item in sorted(ranked, key=lambda item: item.id not in selected):
@@ -1561,7 +1667,7 @@ def useful_evidence(evidence, question, selected=()):
             if key in seen:
                 continue
             seen.add(key)
-            if terms and not terms.intersection(evidence_terms(item.title + " " + item.text[:800])):
+            if terms and not terms.intersection(with_compounds(evidence_terms(item.title + " " + item.text[:800]), pairs)):
                 dropped.append(item)
                 continue
         kept.append(item)
@@ -1587,6 +1693,23 @@ AUTHORITY = {
 }
 
 
+def lone_site(citations, evidence, question="") -> str:
+    """For a who/which question: the site's name when every cited source is one site's page or excerpt
+    and that site is neither a reference work (`authority`) nor named in the question (its own site),
+    else "". Identities are where one blog's reading (a theory, a twist) passes for the fact."""
+    if not re.search(r"\b(who|whom|whose|which)\b", question, re.I):
+        return ""
+    cited = [e for e in evidence if e.id in set(citations)]
+    hosts = {(urlsplit(e.url).hostname or "").removeprefix("www.") for e in cited}
+    if len(hosts) != 1 or not all(e.kind in ("excerpt", "discussion", "page") for e in cited):
+        return ""
+    host = hosts.pop()
+    name = site_label(host)
+    if not host or authority(host) or name in query_terms(question) or (len(name) >= 5 and name in "".join(query_terms(question))):
+        return ""
+    return name[:1].upper() + name[1:]
+
+
 def authority(host: str) -> int:
     """2 for a recognised publication or reference, 1 for a government, university or docs site, else 0."""
     host = host.lower().removeprefix("www.")
@@ -1598,12 +1721,13 @@ def authority(host: str) -> int:
 def ranked_evidence(evidence, question):
     from urllib.parse import urlsplit
     terms = evidence_terms(question)
+    pairs = joined_pairs(question)  # "vision quest" also matches a page that writes VisionQuest
     fresh = bool(FRESH.search(question))
     year = datetime.now().year
     def score(item):
         host = urlsplit(item.url).hostname or ""
-        title_terms = evidence_terms(item.title)
-        matches = terms & (title_terms | evidence_terms(item.text[:800]))
+        title_terms = with_compounds(evidence_terms(item.title), pairs)
+        matches = terms & (title_terms | with_compounds(evidence_terms(item.text[:800]), pairs))
         relevance = len(matches) + 0.5 * len(terms & title_terms)
         official = 3 if any(term in host.split(".") for term in terms) else 0
         # Archer's own cards (a product's home-market prices, an entity's facts) lead: a trusted outlet

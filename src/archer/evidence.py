@@ -28,8 +28,67 @@ def preview(item: "Evidence") -> dict:
     complete retained text — only this wire representation is trimmed."""
     data = item.payload()
     text = data.get("text") or ""
+    if item.kind == "card":
+        data["title"], text = card_preview(item.title, text)
     data["text"] = text[:PREVIEW_CHARS] + ("…" if len(text) > PREVIEW_CHARS else "")
     return data
+
+
+_SKIP_KEYS = {"qid", "id", "url", "wiki_url", "kind", "corrected", "title", "image", "thumb", "src", "href", "ref"}
+
+
+def _readable(value, depth=0) -> list[str]:
+    """Plain phrases from a card's stored data: "label: value" pairs, names and sentences, with ids,
+    addresses and empty fields left out."""
+    if value in (None, "", [], {}) or depth > 3:
+        return []
+    if isinstance(value, str):
+        return [] if value.startswith(("http://", "https://", "/")) else [value.strip()]
+    if isinstance(value, bool):
+        return []
+    if isinstance(value, (int, float)):
+        return [f"{value:g}" if isinstance(value, float) else str(value)]
+    if isinstance(value, list):
+        return [part for item in value for part in _readable(item, depth + 1)]
+    if isinstance(value, dict):
+        if "label" in value and "value" in value:
+            shown = " ".join(_readable(value["value"], depth + 1))
+            return [f"{value['label']}: {shown}"] if shown else []
+        for key in ("name", "text", "value"):
+            if isinstance(value.get(key), str):
+                return _readable(value[key], depth + 1)
+        out = []
+        for key, inner in value.items():
+            if key in _SKIP_KEYS:
+                continue
+            shown = " ".join(_readable(inner, depth + 1))
+            if shown:
+                out.append(shown if key in ("description", "extract", "summary") or depth else
+                           f"{key.replace('_', ' ').capitalize()}: {shown}")
+        return out
+    return []
+
+
+def card_preview(title: str, text: str) -> tuple[str, str]:
+    """The source rail's title and excerpt for a card Archer built itself. Its stored text is JSON
+    for the model; people get readable words ("2026 Marvel Studios television miniseries. …")."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return title, text
+    if not isinstance(data, dict):
+        return title, text
+    name = data.get("title") or data.get("name") or ""
+    if title == "Archer entity card":
+        title = "Wikipedia summary · " + name if name else "Wikipedia summary"
+    elif title.startswith("Archer ") and title.endswith(" card"):
+        title = title[len("Archer "):].capitalize() + (" · " + name if name else "")
+    if "description" in data or "extract" in data:
+        parts = [p for p in (data.get("description"), data.get("extract")) if isinstance(p, str) and p.strip()]
+        words = " ".join(p.strip().rstrip(".") + "." for p in parts)
+    else:
+        words = " · ".join(_readable(data))
+    return title, words  # nothing readable: no excerpt rather than raw data
 
 
 # Forum and community hosts: attributed opinion, not reporting. Kept citable, but
@@ -95,7 +154,9 @@ def add(bundle: list[Evidence], title: str, url: str, text: str, **kwargs) -> Ev
     url = public_url(url) if url else ""
     if not text.strip():
         return None
-    if url:
+    # distinct: a second source at an address already held, such as a Wikipedia article's full text
+    # beside the panel built from that article's summary.
+    if url and not kwargs.pop("distinct", False):
         prior = next((e for e in bundle if e.url == url), None)
         if prior:
             return prior

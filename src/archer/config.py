@@ -3,8 +3,10 @@ import os
 from pathlib import Path
 from typing import Literal
 
-from pydantic import AliasChoices, Field, model_validator
+from pydantic import AliasChoices, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from archer import tidbits
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA_DIR = ROOT / "data"
@@ -115,12 +117,25 @@ class Settings(BaseSettings):
     semantic_model: Literal["potion-base-8M", "potion-retrieval-32M", "ollama", "lexical"] = "potion-base-8M"
     ollama_embed_model: str = Field("nomic-embed-text", max_length=80, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:/-]*$")
 
+    # How results are laid out: web and news results with snippets and pictures, or titles only;
+    # image and video grids large or compact. Set in the companion app, applied when the page is built.
+    results_view: Literal["full", "compact"] = "full"
+    media_view: Literal["large", "compact"] = "large"
+    # Tidbits (the cards above the results) switched off, by key from tidbits.TIDBITS, comma-separated.
+    # Listing what is off means a tidbit added later starts on.
+    tidbits_off: str = Field("", max_length=500)
+
     # What the launcher does when it starts Archer: stay in the tray, open the companion app, or open search.
     startup_open: Literal["none", "app", "search"] = "none"
     # Seconds to wait after Windows sign-in before starting, so Archer doesn't compete with sign-in.
     startup_delay: int = Field(0, ge=0, le=300)
     # A tray notification once Archer is ready after starting with Windows.
     startup_notify: bool = False
+
+    @field_validator("tidbits_off")
+    @classmethod
+    def _known_tidbits(cls, value: str) -> str:
+        return tidbits.normalize(value)
 
     @model_validator(mode="after")
     def _runtime_from_install(self):

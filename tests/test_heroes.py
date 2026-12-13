@@ -116,7 +116,7 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(aimodels, "_catalog", None)
     monkeypatch.setattr(aimodels, "_failed_at", 0.0)
     monkeypatch.setattr(modelprices, "CACHE_FILE", tmp_path / "prices.json")
-    for name, value in (("_table", None), ("_loaded_at", 0.0), ("_failed_at", 0.0), ("_refresh", None)):
+    for name, value in (("_table", None), ("_listings", {}), ("_loaded_at", 0.0), ("_failed_at", 0.0), ("_refresh", None)):
         monkeypatch.setattr(modelprices, name, value)
     fx._cache.clear()
     monkeypatch.setattr(settings, "home_currency", "inr")  # other suites apply settings live
@@ -538,6 +538,11 @@ OPENROUTER = {"data": [
     {"id": "google/gemini-3-pro-preview", "name": "Google: Gemini 3 Pro Preview", "pricing": {"prompt": "0.000002", "completion": "0.000012"}},
     {"id": "openai/gpt-5.1", "name": "OpenAI: GPT-5.1", "pricing": {"prompt": "0.00000125", "completion": "0.00001"}},
     {"id": "openai/gpt-5.1:free", "name": "OpenAI: GPT-5.1 (free)", "pricing": {"prompt": "0", "completion": "0"}},
+    # Newer than the Epoch fixture: only OpenRouter knows it.
+    {"id": "openai/gpt-5.2", "name": "OpenAI: GPT-5.2", "created": 1796996550, "context_length": 400000,
+     "description": "GPT-5.2 is OpenAI's newest model. It is faster than GPT-5.1 on long tasks.",
+     "pricing": {"prompt": "0.000008", "completion": "0.00004"}},
+    {"id": "openai/gpt-5.2:batch", "name": "OpenAI: GPT-5.2 (batch)", "pricing": {"prompt": "0.000004", "completion": "0.00002"}},
 ]}
 
 
@@ -570,6 +575,36 @@ def test_ai_model_price_chart(client):
     assert "OpenRouter" in html
     assert "No API price listed" in html                                   # unpriced rivals stay listed, off the graph
     assert modelprices.CACHE_FILE.exists()
+
+
+def test_openrouter_listing_matches_exact_names():
+    modelprices._listings = modelprices._parse_listings(json.dumps(OPENROUTER).encode())
+    try:
+        found = modelprices.listing("openai gpt 5.2 release date", aimodels.FILLER)
+        assert (found.name, found.org, found.context, found.price.input) == ("GPT-5.2", "OpenAI", 400000, 8)
+        assert found.created.isoformat() == "2026-12-11"
+        assert modelprices.listing("gpt", aimodels.FILLER) is None            # no number, no single model
+        assert modelprices.listing("gpt 5.2 sol", aimodels.FILLER) is None    # another model, not a near miss
+    finally:
+        modelprices._listings = {}
+
+
+def test_unbenchmarked_model_card(client):
+    # Epoch has GPT-5.1 but not GPT-5.2: OpenRouter's listing makes the card, GPT-5.1 is the comparison.
+    app.state.ext = httpx.AsyncClient(transport=httpx.MockTransport(
+        lambda r: httpx.Response(200, content=epoch_zip()) if r.url.host == "epoch.ai"
+        else httpx.Response(200, json=OPENROUTER) if r.url.host == "openrouter.ai"
+        else httpx.Response(200, json={"date": "2026-12-12", "rates": {"INR": 88.21}}) if r.url.host == "api.frankfurter.app"
+        else upstream(r)))
+    html = client.get("/search", params={"q": "gpt 5.2"}).text
+    assert "hero-aimodel am-pending" in html and ">GPT-5.2</h1>" in html
+    assert "Not benchmarked yet" in html and "Listed 11 Dec 2026" in html
+    assert "400K" in html and "₹706" in html and "₹3,528" in html          # context, and $8 / $40 in rupees
+    assert 'href="/search?q=GPT-5.1"' in html and "ECI <b>149</b>" in html
+    assert "faster than GPT-5.1" in html and "https://openrouter.ai/openai/gpt-5.2" in html
+    assert "data-am-plot" not in html                                       # no empty chart
+    html = client.get("/search", params={"q": "gpt 5.1"}).text
+    assert "am-pending" not in html and "data-am-plot" in html              # a scored model keeps its full card
 
 
 def test_org_logos_and_money():

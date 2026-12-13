@@ -33,7 +33,7 @@ class Spec:
     name: str
     section: str
     label: str
-    kind: str = "text"  # text | number | select | secret | url | cards | switch | model
+    kind: str = "text"  # text | number | select | secret | url | cards | switch | model | tidbits
     help: str = ""
     options: tuple[Option, ...] = ()
     restart: bool = False
@@ -114,6 +114,10 @@ SPECS = (
     Spec("safesearch", "search", "SafeSearch", "select", help="Filtering requested from your search provider.",
          options=opts((("", "Provider default"), ("0", "Off"), ("1", "Moderate"), ("2", "Strict"))), optional=True),
     Spec("search_language", "search", "Results language", "select", help="Language hint sent with every search.", options=opts(LANGUAGES)),
+    Spec("results_view", "search", "Web and news results", "select", help="Details shows each result's snippet, pictures and the rows of images, videos and discussions. Compact lists titles and addresses only.",
+         options=opts((("full", "Details"), ("compact", "Compact")))),
+    Spec("media_view", "search", "Images and videos", "select", help="Compact fits more pictures in each row.",
+         options=opts((("large", "Large"), ("compact", "Compact")))),
     Spec("suggest_provider", "search", "Suggestions from", "select", help="Where address-bar and search-box suggestions come from. Neither DuckDuckGo nor Google needs a key for them. "
               "Automatic uses Google's for SearXNG, so typing doesn't spend the rate limits SearXNG's engines need for results.",
          options=opts((("auto", "Automatic"), ("duckduckgo", "DuckDuckGo"), ("google", "Google"), ("searxng", "SearXNG"), ("off", "Off")))),
@@ -148,6 +152,10 @@ SPECS = (
     # ------------------------------------------------------------- connections
     Spec("tmdb_api_key", "connections", "TMDB key", "secret", help="Free key from themoviedb.org. Enables country-specific where-to-watch listings.", placeholder="v3 key or v4 read token", test="tmdb",
          link=("Get a free key", "https://www.themoviedb.org/settings/api")),
+
+    # ---------------------------------------------------------------- tidbits
+    # One row of switches, drawn by companion_fields.tidbits(); the value lists the ones switched off.
+    Spec("tidbits_off", "tidbits", "Tidbits", "tidbits", help="The cards Archer shows above and beside the results."),
 
     # ---------------------------------------------------------------- history
     Spec("history", "history", "Keep search history", "switch",
@@ -189,6 +197,7 @@ SECTIONS_ORDER = (
     ("ai", "AI", "Answers and AI Mode. Nothing is sent to a provider until you ask."),
     ("ai_advanced", "Advanced", ""),
     ("limits", "Spending limits", "Hard caps checked before every AI call."),
+    ("tidbits", "Tidbits", "The cards above and beside the results. Switching one off hides it and skips the lookup behind it."),
     ("connections", "Connections", "Optional services that make cards more precise."),
     ("history", "History & personalization", "Kept on this computer only. Pausing stops recording; clearing removes it."),
     ("startup", "Startup", "How Archer starts with Windows."),

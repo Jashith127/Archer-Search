@@ -161,3 +161,17 @@ async def connection_checks():
         assert not (await check_connection(http, "ai", "bad", "https://api.test"))["ok"]
         # Only metadata endpoints are used: never a search query or a chat completion.
         assert all(url.endswith(("/config", "/models")) for url in seen)
+
+
+def test_result_layout_lives_in_the_companion(client, monkeypatch):
+    # The results page has no Details/Compact switch; the server applies the companion's choice.
+    monkeypatch.setattr(settings, "results_view", "compact")
+    monkeypatch.setattr(settings, "media_view", "large")
+    page = client.get("/search", params={"q": "layout"}).text
+    assert "view-options" not in page and "data-density" not in page
+    assert re.search(r'<body class="[^"]*\bcompact-view\b', page)
+    images = client.get("/search", params={"q": "layout", "tab": "images"}).text
+    assert not re.search(r'<body class="[^"]*\bcompact-view\b', images)
+    app_page = client.get("/app").text
+    assert 'data-field="results_view"' in app_page and 'data-field="media_view"' in app_page
+    assert "c-row--segment" in app_page

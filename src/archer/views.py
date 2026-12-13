@@ -9,10 +9,10 @@ from urllib.parse import parse_qs, quote_plus, urlsplit
 
 import httpx
 
-from archer import warm
+from archer import tidbits, warm
 from archer.config import settings
 from archer.imagerank import rank_images
-from archer.quality import canonical, destination_evidence, site_label
+from archer.quality import canonical, destination_evidence, joined_spelling, site_label
 from archer.query import PLACE_TYPES, Query, classify
 from archer.searxng import Result, SearchResponse, SearXNG, suggestion_terms
 from archer.sources import aimodels, crypto, dictionary, f1, fx, modelprices, places, products, translate, weather, wiki
@@ -284,6 +284,10 @@ async def _settle_meaning(ext: httpx.AsyncClient, query: Query, hero: Hero | Non
             picks.append(racing)
         if site and site is not _FAILED:
             picks.append(site)
+        # Typed apart, written as one ("vision quest", VisionQuest): when the results name it that way,
+        # that is the meaning, ahead of Wikipedia's article for the two words (a ritual).
+        if core and not hint and (joined := joined_spelling(core, [r.title for r in results[:8]])):
+            picks.append(joined)
         picks += ranked[:1]
     chosen = current if current and plausible(current) else None
     replaced = current if not chosen else None
@@ -318,6 +322,13 @@ async def _ai_model_or_entity(ext: httpx.AsyncClient, query: Query) -> Hero | No
         if (cat := await aimodels.ensure(ext)) and (model := aimodels.find(cat, query.text)):
             prices, rate = await asyncio.gather(modelprices.ensure(ext), fx.usd_rate(ext, settings.home_currency))
             return Hero("aimodel", aimodels.panel(cat, model, prices=prices, rate=rate))
+    if aimodels.looks_like_model(query.text):
+        # Too new for Epoch's benchmarks: OpenRouter may already list it, with its price and context.
+        cat, _ = await asyncio.gather(aimodels.ensure(ext), modelprices.ensure(ext))
+        if not (cat and aimodels.find(cat, query.text)) and \
+                (listing := modelprices.listing(query.text, aimodels.FILLER)):
+            rate = await fx.usd_rate(ext, settings.home_currency)
+            return Hero("aimodel", aimodels.unbenchmarked_panel(cat, listing, rate=rate))
     return await _entity(ext, query) if query.entity_candidate else None
 
 
@@ -491,9 +502,14 @@ async def build(searx: SearXNG, ext: httpx.AsyncClient, q: str, tab: str, page: 
     hero_task = None
     if first_page_all:
         if query.kind in LOCAL_KINDS:
-            view.hero = Hero(query.kind, query.data)
+            if shown(query.kind):
+                view.hero = Hero(query.kind, query.data)
         elif builder := ASYNC_HEROES.get(query.kind):
-            hero_task = _safe(builder(ext, query), query.kind)
+            # A tidbit switched off skips its lookup; the page is plain results.
+            if shown(query.kind):
+                hero_task = _safe(builder(ext, query), query.kind)
+        elif query.kind in ("general", "question") and not tidbits.any_panel(settings.tidbits_off):
+            pass  # every topic panel is off: no Wikipedia lookup
         elif query.kind in ("general", "question") and about:
             hero_task = _safe(_about(ext, about), "wikipedia")
         elif query.kind in ("general", "question"):
@@ -513,6 +529,7 @@ async def build(searx: SearXNG, ext: httpx.AsyncClient, q: str, tab: str, page: 
             if hero_future:
                 _take_hero(settled, query, await hero_future)
             await _hero_phase(settled, ext, query, response, about)
+            _drop_hidden(settled, query, response)
             settled.lazy = _lazy(settled, query)
             if on_hero and settled.hero:
                 on_hero(settled)
@@ -533,6 +550,19 @@ async def build(searx: SearXNG, ext: httpx.AsyncClient, q: str, tab: str, page: 
                 if task and not task.done():
                     task.cancel()
                     await asyncio.gather(task, return_exceptions=True)
+
+
+def shown(kind: str, data: dict | None = None) -> bool:
+    """Whether the tidbit a hero belongs to is switched on in the companion app."""
+    return tidbits.enabled(settings.tidbits_off, kind, data)
+
+
+def _drop_hidden(view: View, query: Query, response: SearchResponse) -> None:
+    """Remove a hero whose tidbit is off. A hidden panel leaves room for a quick answer, if that is on."""
+    if view.hero and not shown(view.hero.kind, view.hero.data):
+        view.hero = None
+        if query.kind in ("question", "general") and (answer := _quick_answer(response)) and shown(answer.kind):
+            view.hero = answer
 
 
 def _take_hero(view: View, query: Query, hero) -> None:
@@ -626,7 +656,7 @@ def _lazy(view: View, query: Query) -> dict:
         if entity and entity.get("works_role") == "cast" else None,
         "cast": {"qid": entity["qid"], "media": entity["watch"]["media"], "tmdb": entity["watch"]["tmdb"],
                  "names": entity.get("cast", [])} if kind in ("film", "tv") and entity.get("watch") else None,
-        "weather_at": entity["coords"] if kind in WEATHER_KINDS and entity.get("coords") else None,
+        "weather_at": entity["coords"] if kind in WEATHER_KINDS and entity.get("coords") and shown("weather") else None,
         # More prices and reviews (two cached searches) and a picture gallery, after the page is up.
         "product": {"name": product["name"], "q": query.text} if product else None,
     }

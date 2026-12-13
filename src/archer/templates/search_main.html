@@ -31,9 +31,20 @@
   {% include "search_hero.html" %}
   {% endif %}
 
+  {% if v.results %}
+  <div class="list-heading">
+    {#- A hero card brings the page's h1; without one the list heading is it. The query stays in the name. #}
+    {% set tag = "h2" if v.hero or v.pending else "h1" %}
+    <{{ tag }} class="list-title">{{ {"all":"Web results", "images":"Images", "videos":"Videos", "news":"News"}[v.tab] }}<span class="sr-only"> for {{ v.q }}</span></{{ tag }}>
+    {% if v.tab == "all" %}<span class="list-total" aria-live="polite">{{ v.results|length }} on this page</span>{% endif %}
+  </div>
+  {% endif %}
   {% if v.tab == "all" %}
   <div class="layout layout--single">
     <div class="results">
+      {#- When the panel comes after the results (v.pending), its rows get places here, where a fast search
+          draws them; archer.js fills them from search_late.html and drops the ones nothing came for. #}
+      {% if v.pending %}<div data-late-slot="works" hidden></div>{% endif %}
       {% if v.lazy.works %}
       <section class="works" data-works-qid="{{ v.lazy.works.qid }}" data-works-role="{{ v.lazy.works.role }}">
         <h2 class="section-title">{{ {"cast": "Movies and shows", "author": "Books", "performer": "Albums"}[v.lazy.works.role] }}</h2>
@@ -45,7 +56,9 @@
       {% for r in v.results %}
         {{ result(r, menu=true) }}
         {% if loop.index == 1 and v.lazy.images %}{{ lazy_strip("images", v.q, "Images", "image") }}{% endif %}
+        {% if loop.index == 1 and v.pending %}<div data-late-slot="images" hidden></div>{% endif %}
         {% if loop.index == 2 and v.lazy.news %}{{ lazy_strip("news", v.q, "In the news", "news") }}{% endif %}
+        {% if loop.index == 2 and v.pending %}<div data-late-slot="news" hidden></div>{% endif %}
         {% if loop.index == 3 and v.lazy.videos %}{{ lazy_strip("videos", v.q, "Videos", "video") }}{% endif %}
         {% if loop.index == 4 and v.discussions %}{% include "discussions.html" %}{% endif %}
       {% else %}
@@ -57,21 +70,13 @@
         {% endif %}
       {% endfor %}
       {% if v.results|length < 4 and v.discussions %}{% include "discussions.html" %}{% endif %}
-      {% if v.pending %}
-      <div data-late-rest hidden></div>
-      {% for part in ("works", "images", "news") %}<div data-late-slot="{{ part }}" hidden></div>{% endfor %}
-      {% endif %}
+      {#- Fewer results than the rows' usual places: they go after the last one. #}
+      {% if v.pending and v.results|length < 1 %}<div data-late-slot="images" hidden></div>{% endif %}
+      {% if v.pending and v.results|length < 2 %}<div data-late-slot="news" hidden></div>{% endif %}
 
       {% include "related.html" %}
       {% include "pager.html" %}
     </div>
-    {% if v.results|length >= 3 %}
-    <aside class="site-index" aria-label="Filter web links by site" hidden>
-      <h2>Sites on this page</h2>
-      <div class="site-options"></div>
-      <span class="sr-only" role="status"></span>
-    </aside>
-    {% endif %}
   </div>
   {% else %}
     {% include "tab_" ~ v.tab ~ ".html" %}

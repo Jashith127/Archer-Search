@@ -6,26 +6,60 @@
 {% from "pixel_mark.html" import pixel_mark %}
 {% from "search_box.html" import search_box %}
 {% block title %}{{ q }} · Archer{% endblock %}
-{% block body_class %}serp tab-{{ tab }}{% if ai_view %} ai-fullview{% endif %}{% endblock %}
+{% block body_class %}serp tab-{{ tab }}{% if ai_view %} ai-fullview{% endif %}{% if compact_view(tab) %} compact-view{% endif %}{% endblock %}
+{% block workspace %}{% include "workspace_assets.html" %}{% endblock %}
 {% block body %}
 <header class="top">
+  <canvas class="top-field" data-matrix="edge" aria-hidden="true"></canvas>
   <div class="wrap top-inner">
-    <h1 class="search-heading"><a class="brand" href="/" aria-label="Archer home">{{ pixel_mark(32) }}<span>Archer</span></a><span class="sr-only">Results for {{ q }}</span></h1>
-    {{ search_box(q, tab) }}
+    <a class="brand" href="/" aria-label="Archer home">{{ pixel_mark(32) }}<span>Archer</span></a>
+    {#- The mode belongs to the query: it sits in the bar, beside the button that sends it. #}
+    {% call search_box(q, tab) %}
+    {%- set choices = [
+      ("classic", "Classic", "Links and cards. No AI.", ["0000000","1111110","0000000","1111111","0000000","1110000","0000000"]),
+      ("balanced", "Balanced", "A quick answer above the links.", ["1111111","1111111","1111111","0000000","1111100","0000000","1110000"]),
+      ("research", "AI", "Research with sources and follow-ups.", ["0001000","0011100","0011100","0110110","0110110","1100011","1000001"])
+    ] %}
+    {%- macro glyph(matrix) -%}
+    <svg viewBox="0 0 28 28" class="mode-mark" aria-hidden="true">
+      {%- set n = namespace(i=0) %}
+      {%- for line in matrix %}{% set y = loop.index0 %}{% for bit in line %}{% if bit == '1' %}<rect x="{{ 4*loop.index0 }}" y="{{ 4*y }}" width="3.2" height="3.2" rx=".8" style="--x:{{ loop.index0 }};--y:{{ y }};--i:{{ n.i }}"/>{% set n.i = n.i + 1 %}{% endif %}{% endfor %}{% endfor -%}
+    </svg>
+    {%- endmacro %}
+    <div class="modes" data-modes>
+      <button type="button" class="mode-trigger" data-mode-trigger aria-haspopup="menu" aria-expanded="false" aria-controls="mode-menu" aria-label="Answer mode: Classic">
+        {{ glyph(choices[0][3]) }}<span class="mode-trigger-label">Classic</span>
+        <svg class="mode-caret" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+      <div class="mode-menu" id="mode-menu" role="menu" aria-label="Answer mode" data-mode-menu hidden>
+        {% for key, label, hint, matrix in choices %}
+        <button type="button" role="menuitemradio" data-ai-mode="{{ key }}" class="mode{% if loop.first %} is-active{% endif %}" aria-checked="{{ 'true' if loop.first else 'false' }}" tabindex="-1">
+          {{ glyph(matrix) }}
+          <span class="mode-text"><span class="mode-label">{{ label }}</span><span class="mode-desc">{{ hint }}</span></span>
+          <svg class="mode-check" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 6.2 5 8.5 9.5 3.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        {% endfor %}
+        <p class="mode-menu-foot">Applies to this search and the next ones. <kbd>Alt</kbd> <kbd>M</kbd></p>
+      </div>
+    </div>
+    {% endcall %}
+    {#- Shortcuts sit with the other tools; ? opens the same list. #}
+    <details class="key-guide">
+      <summary class="top-settings" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)"><svg aria-hidden="true" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="12" rx="2.5"/><path d="M7 10h.01M10.5 10h.01M14 10h.01M17.5 10h.01M8 14h8"/></g></svg></summary>
+      <dl><dt>Search</dt><dd>/</dd><dt>Next result</dt><dd>J</dd><dt>Previous</dt><dd>K</dd><dt>Copy link</dt><dd>C</dd><dt>Answer mode</dt><dd>Alt M</dd><dt>This list</dt><dd>?</dd></dl>
+    </details>
+    <a class="top-settings" href="/history" aria-label="History" title="History"><svg aria-hidden="true"><use href="#u-clock"/></svg></a>
     <a class="top-settings" href="/app" aria-label="Settings" title="Settings"><svg aria-hidden="true" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></g></svg></a>
   </div>
   <nav class="wrap tabs" aria-label="Result types">
     <div class="tabs-list">
       {% for key, label, ic in [("all", "All", "i-globe"), ("images", "Images", "i-image"), ("news", "News", "i-news"), ("videos", "Videos", "i-video")] %}
-      <a class="tab{% if tab == key %} is-active{% endif %}" href="/search?q={{ q|qs }}{% if key != 'all' %}&tab={{ key }}{% endif %}"><svg class="tab-icon" aria-hidden="true"><use href="#{{ ic }}"/></svg>{{ label }}</a>
+      <a class="tab{% if tab == key %} is-active{% endif %}"{% if tab == key %} aria-current="page"{% endif %} href="/search?q={{ q|qs }}{% if key != 'all' %}&tab={{ key }}{% endif %}"><svg class="tab-icon" aria-hidden="true"><use href="#{{ ic }}"/></svg>{{ label }}</a>
       {% endfor %}
-      <a class="tab" href="https://www.openstreetmap.org/search?query={{ q|qs }}"><svg class="tab-icon" aria-hidden="true"><use href="#u-map"/></svg>Maps <svg class="tab-ext"><use href="#i-ext"/></svg></a>
+      <a class="tab" href="https://www.openstreetmap.org/search?query={{ q|qs }}"><svg class="tab-icon" aria-hidden="true"><use href="#u-map"/></svg>Maps <svg class="tab-ext" aria-hidden="true"><use href="#i-ext"/></svg></a>
     </div>
-    <div class="modes" role="group" aria-label="AI level">
-      <button type="button" class="mode is-active" data-ai-mode="classic" aria-pressed="true" title="Links and cards"><svg aria-hidden="true"><use href="#u-list"/></svg>Classic</button>
-      <button type="button" class="mode" data-ai-mode="balanced" aria-pressed="false" title="A compact answer grounded in this search"><svg aria-hidden="true"><use href="#u-scale"/></svg>Balanced</button>
-      <button type="button" class="mode" data-ai-mode="research" aria-pressed="false" title="Research with searches, page reading and Archer tools"><svg aria-hidden="true"><use href="#u-sparkle"/></svg>AI</button>
-    </div>
+    {#- Announced to screen readers when the mode changes; the bar's mint edge shows it on screen. #}
+    <p class="mode-note sr-only" data-mode-note role="status" aria-live="polite"></p>
   </nav>
 </header>
 
@@ -54,20 +88,8 @@
   <p class="serp-wait-status">
     <span class="serp-wait-msg"><span>{% if starting %}Starting SearXNG · the first search after launch takes a few seconds{% else %}Searching the web{% endif %}</span><span>Still searching · some engines are slow to answer</span><span>Taking longer than usual</span></span>
   </p>
-  {#- A quiet cousin of AI Mode's pixel skeleton (pixelSkeleton in archer.js): lines of the mark's
-      rounded-square dots with one slow sweep shared by every line, at a fraction of its ink.
-      --w is a line's length. #}
-  {% if tab == "images" %}
-  <div class="serp-wait-tiles" aria-hidden="true">{% for _ in range(12) %}<span class="serp-wait-tile"></span>{% endfor %}</div>
-  {% else %}
-  <div class="serp-wait-matrix" aria-hidden="true">
-    {% for block in [[20, 56, 94, 68], [16, 44, 96, 58], [24, 62, 90, 46], [18, 50, 93, 64], [22, 40, 88, 52]] %}
-    <div class="serp-wait-block">
-      {% for width in block %}<span class="serp-wait-line" style="--w:{{ width }}%"></span>{% endfor %}
-    </div>
-    {% endfor %}
-  </div>
-  {% endif %}
+  {#- The lit line: a faint rule with a bright glint running along it, the light of the podium edges. #}
+  <span class="lit-wait" aria-hidden="true"></span>
 </div>
 {% if capture_clicks %}<script src="{{ asset('search_clicks.js') }}"></script>{% endif %}
 {% endblock %}

@@ -113,11 +113,47 @@ def _name_words(text: str) -> list[str]:
     return ["docs" if word == "documentation" else word for word in re.findall(r"[a-z0-9]+", folded)]
 
 
+def joined_pairs(q: str) -> dict[str, tuple[str, str]]:
+    """Adjacent query words as a page may write them, run together: "vision quest" -> visionquest.
+
+    Titles name things as one word ("VisionQuest", "PlayStation", "YouTube") that people type as two,
+    and a word-set match then finds neither half."""
+    words = re.findall(r"[a-z0-9]+", q.casefold())
+    return {a + b: (a, b) for a, b in zip(words, words[1:])
+            if len(a) >= 2 and len(b) >= 2 and not (a.isdigit() and b.isdigit())}
+
+
+def joined_spelling(q: str, titles: list[str], least: int = 2) -> str:
+    """How the pages write two adjacent query words as one name: "vision quest" with result titles
+    saying "VisionQuest" gives "VisionQuest". It must appear in `least` titles; the commonest
+    capitalisation wins. "" when no pair is written that way."""
+    pairs = joined_pairs(q)
+    if not pairs:
+        return ""
+    seen: Counter = Counter()
+    for title in titles:
+        for word in set(re.findall(r"[A-Za-z0-9]+", title)):
+            if word.casefold() in pairs:
+                seen[word] += 1
+    by_name: Counter = Counter()
+    for word, n in seen.items():
+        by_name[word.casefold()] += n
+    name = next((k for k, n in by_name.most_common() if n >= least), "")
+    return max((w for w in seen if w.casefold() == name), key=lambda w: seen[w]) if name else ""
+
+
+def with_compounds(found: set[str], pairs: dict[str, tuple[str, str]]) -> set[str]:
+    """`found` (a page's words) plus both halves of every joined query pair it contains."""
+    extra = {half for joined, both in pairs.items() if joined in found for half in both}
+    return found | extra if extra else found
+
+
 def topical_fit(q: str, result) -> float:
     """Fraction of query words found in the destination identity, excluding snippet boilerplate."""
     words = set(re.findall(r"[a-z0-9]{2,}", q.casefold()))
     parts = urlsplit(result.url)
     destination = set(re.findall(r"[a-z0-9]{2,}", f"{parts.hostname} {parts.path} {result.title}".casefold()))
+    destination = with_compounds(destination, joined_pairs(q))
     return len(words & destination) / len(words) if words else 0.0
 
 

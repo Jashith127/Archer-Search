@@ -357,6 +357,11 @@ def find(cat: Catalog, text: str) -> Model | None:
 def might_name_model(text: str) -> bool:
     if _catalog is not None:
         return find(_catalog, text) is not None
+    return looks_like_model(text)
+
+
+def looks_like_model(text: str) -> bool:
+    """Names a model family, whether or not Epoch has scored that model yet."""
     return bool(re.search(
         r"\b(?:gpt|o[134]|claude|opus|haiku|sonnet|gemini|gemma|llama|deepseek|qwen|grok|glm|kimi|mistral|mixtral|"
         r"command r|phi|llm|benchmark)\b", text, re.I))
@@ -609,6 +614,47 @@ def panel(cat: Catalog, model: Model, today: date | None = None, prices: dict | 
         "charts": charts, "as_of": _day(date.fromisoformat(cat.as_of)), "source_url": SOURCE_URL,
         "priced": any(c["plot"]["by_price"] for c in charts), "price_source_url": modelprices.SOURCE_URL,
     }
+
+
+def unbenchmarked_panel(cat: Catalog | None, listing: "modelprices.Listing", today: date | None = None,
+                        rate: "fx.Rate | None" = None) -> dict:
+    """A card for a model OpenRouter serves but Epoch hasn't scored yet: the listing's facts, and the
+    newest earlier model of the same line from Epoch, so there is still something to compare against."""
+    today = today or date.today()
+    line, version, family = _anatomy(listing.name, listing.org)
+    org = _org_norm(listing.org)
+    previous = None
+    if cat and version is not None:
+        same = [m for m in cat.models if m.line[1] == line[1] and m.version is not None and m.version < version
+                and (_org_norm(m.org).startswith(org) or org.startswith(_org_norm(m.org)))]
+        previous = max(same, key=lambda m: (m.version, m.released), default=None)
+    price = listing.price
+    about = listing.description
+    if len(about) > 240:
+        cut = about[:240]
+        about = (cut[:cut.rfind(". ") + 1] if ". " in cut else cut.rsplit(" ", 1)[0] + "…")
+    return {
+        "pending": True, "name": listing.name, "org": listing.org, "site": org_site(listing.org),
+        "released": _day(listing.created) if listing.created else "",
+        "released_ago": _ago(listing.created, today) if listing.created else "",
+        "family": family if family and family.casefold() != listing.name.casefold() else "",
+        "context": _tokens_short(listing.context) if listing.context else "",
+        "about": about,
+        "pricing": {"input": price.input, "output": price.output, "cached": price.cached, "blended": price.blended},
+        "fx": {"code": rate.code.upper(), "symbol": rate.symbol, "per_usd": rate.per_usd, "as_of": rate.as_of,
+               "source": rate.source} if rate else None,
+        "previous": [previous.name] if previous else [],
+        "prev_eci": f"{previous.eci:.0f}" if previous else "", "prev_rank": previous.rank if previous else 0,
+        "prev_released": _day(previous.released) if previous else "",
+        "total": len(cat.models) if cat else 0,
+        "as_of": _day(date.fromisoformat(cat.as_of)) if cat else "", "source_url": SOURCE_URL,
+        "listing_url": f"https://openrouter.ai/{listing.id}", "price_source_url": modelprices.SOURCE_URL,
+    }
+
+
+def _tokens_short(n: int) -> str:
+    """1050000 -> "1.05M", 400000 -> "400K"."""
+    return f"{n / 1e6:.3g}M" if n >= 1_000_000 else f"{n / 1000:.3g}K" if n >= 1000 else str(n)
 
 
 def _pricing(model: Model, cast: list[tuple[Model, str]]) -> dict | None:

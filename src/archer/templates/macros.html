@@ -173,6 +173,7 @@
       {% elif r.personal == "often" %}<span class="result-tag result-tag--often" title="You often open this site for searches like this">You often open this site</span>{% endif %}
       {% if show_engines %}<span class="result-engines" title="Engines that returned this result. More engines = higher rank.">{{ r.engines|join(" · ") }}</span>{% endif %}
       {% if menu %}
+      <button class="copy-link" type="button" aria-label="Copy link to {{ r.title }}" title="Copy link"><svg aria-hidden="true"><use href="#i-copy"/></svg></button>
       <details class="result-menu" data-site-menu="{{ r.host }}">
         <summary aria-label="Options for {{ r.host }}" title="Options for this site"><svg aria-hidden="true" viewBox="0 0 24 24"><g fill="currentColor"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></g></svg></summary>
         <div class="result-menu-list" role="menu">

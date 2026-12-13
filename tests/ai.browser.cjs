@@ -3,6 +3,12 @@ const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
 const path = require('node:path');
 
+// The answer mode is a menu in the search bar (or in AI Mode's top bar): open it, then choose.
+const chooseMode = async (page, key) => {
+  if (await page.locator('[data-mode-menu]').isHidden()) await page.locator('[data-mode-trigger]').click();
+  await page.locator(`[data-mode-menu] [data-ai-mode=${key}]`).click();
+};
+
 (async () => {
   const browser = await chromium.launch({ headless: true, executablePath: process.env.ARCHER_TEST_BROWSER || 'C:/Program Files/Google/Chrome/Application/chrome.exe' });
   const context = await browser.newContext({ viewport: { width: 1440, height: 1050 } });
@@ -18,9 +24,11 @@ const path = require('node:path');
     await page.goto(url);
     assert.equal(paid, 0);
     await page.locator('[data-ai-prompt]').waitFor();
-    await page.locator('[data-ai-mode=balanced]').click();
+    await chooseMode(page, 'balanced');
     await page.locator('[data-ai-settings-panel]').waitFor({ state: 'visible' });
-    assert.equal(await page.locator('[data-ai-mode=balanced]').getAttribute('aria-pressed'), 'true');
+    assert.equal(await page.locator('[data-ai-mode=balanced]').getAttribute('aria-checked'), 'true');
+    assert.equal(await page.locator('[data-mode-menu]').isHidden(), true);
+    assert.equal((await page.locator('[data-mode-trigger]').innerText()).trim(), 'Balanced');
     assert.equal(paid, 0);
     await page.locator('[data-ai-save]').click();  // "Turn on and continue" (consent is pre-ticked)
 
@@ -69,6 +77,17 @@ const path = require('node:path');
     assert.equal(paid, 4);
     assert.equal((await turn.locator('[data-turn-label]').textContent()).trim(), 'Comparison');
 
+    // One way out and one depth: no view tabs, no Quick/Research switch. The trace has a dot per step,
+    // and AI settings open from the bar.
+    assert.equal(await page.locator('.ai-full-tab, .ai-depth, [data-ai-web], .ai-nav-rail').count(), 0);
+    assert.ok(await turn.locator('.ai-trace i').count() > 0);
+    await page.locator('[data-ai-bar-settings]').click();
+    await page.locator('[data-ai-settings-panel]').waitFor({ state: 'visible' });
+    assert.equal(await page.locator('[data-ai-bar-settings]').getAttribute('aria-expanded'), 'true');
+    await page.keyboard.press('Escape');
+    await page.locator('[data-ai-settings-panel]').waitFor({ state: 'hidden' });
+    assert.equal(paid, 4);
+
     // Reload restores from the session without a new AI call.
     await page.reload();
     await page.locator('.ai-turn').first().waitFor();
@@ -80,14 +99,22 @@ const path = require('node:path');
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
     await page.setViewportSize({ width: 1440, height: 1050 });
 
-    // All results keeps the conversation one click away; Classic hides it.
-    await page.locator('[data-ai-web]').click();
-    assert.ok((await page.locator('[data-ai-prompt-text]').innerText()).includes('still here'));
-    await page.getByRole('button', { name: 'Classic', exact: true }).click();
+    // The switcher in AI Mode's bar is the one way back: Classic shows the links, keeps the conversation
+    // one click away, and is remembered for the next searches.
+    const remembered = page.waitForResponse(r => r.url().endsWith('/api/ai/preferences'));
+    await chooseMode(page, 'classic');
+    assert.equal((await remembered).request().postDataJSON().mode, 'classic');  // the reload below checks it was kept
+    assert.equal(await page.locator('body').evaluate(n => n.classList.contains('ai-fullview')), false);
     assert.equal(await page.locator('[data-ai-workspace]').isVisible(), false);
+    assert.ok((await page.locator('[data-ai-prompt-text]').innerText()).includes('still here'));
+    assert.equal(await page.locator('.top .searchbar').getAttribute('data-mode'), 'classic');
 
-    // Stop leaves an honest, retryable state and the results stay usable.
+    // Classic stays the default after a reload.
     await page.goto(url);
+    assert.equal(await page.locator('[data-ai-mode=classic]').getAttribute('aria-checked'), 'true');
+    // Stop leaves an honest, retryable state and the results stay usable. A question the server has
+    // no saved answer for, so there is a live run to stop.
+    await page.goto(url + '+for+a+car+' + Date.now());
     await page.locator('[data-ai-ask]').click();
     await page.locator('[data-turn-stop]').click();
     assert.equal(await page.locator('#ai-search').getAttribute('data-stage'), 'error');
@@ -104,7 +131,7 @@ const path = require('node:path');
     await page.locator('[data-field=ai_daily_usd] [data-input]').fill('2');
     await page.keyboard.press('Control+s');
     await page.locator('[data-toast]').getByText('Saved and applied.').waitFor();
-    assert.ok((await page.locator('[data-usage-usd]').innerText()).includes('$2.00'));
+    assert.ok((await page.locator('[data-usage-usd]').first().innerText()).includes('$2.00'));
     await page.locator('[data-field=ai_daily_usd] [data-input]').fill('-1');
     await page.locator('[data-save]').click();
     await page.locator('[data-field=ai_daily_usd] [data-error]').waitFor();

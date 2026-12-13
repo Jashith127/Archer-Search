@@ -3,22 +3,19 @@
 "use strict";
 
 // A knowledge panel that arrived after the results (templates/search_late.html) moves into the
-// place the results left for it, before any other code here looks at the page.
-const resultArea = document.querySelector(".results");
-const keepResultsInPlace = window.scrollY > 0 || resultArea?.matches(":hover, :focus-within");
+// place the results left for it, before any other code here looks at the page: the panel on top, the
+// works, images and news rows where a fast search draws them. Always the same place, so the page looks
+// the same however the panel raced the results. If the reader has scrolled, the browser's scroll
+// anchoring (overflow-anchor) keeps what they're reading still while the panel goes in above it.
 for (const late of document.querySelectorAll("[data-late]")) {
   const slot = document.querySelector(`[data-late-slot="${late.dataset.late}"]`);
-  if (late.dataset.late === "hero" && keepResultsInPlace) {
-    slot?.remove();
-    document.querySelector("[data-late-rest]")?.replaceWith(...late.childNodes);
-  } else if (slot) {
-    if (late.dataset.late === "hero") late.firstElementChild?.classList.add("late-arrival");
+  if (slot) {
+    if (late.dataset.late === "hero" && !window.scrollY) late.firstElementChild?.classList.add("late-arrival");
     slot.replaceWith(...late.childNodes);
   }
   late.remove();
 }
 document.querySelectorAll("[data-late-slot]").forEach(slot => slot.remove());  // nothing came for these
-document.querySelector("[data-late-rest]")?.remove();
 
 // Cast and filmography grids are long, so they follow the first three web results.
 const webResults = document.querySelectorAll(".results > .result");
@@ -42,7 +39,23 @@ for (const card of document.querySelectorAll("main > :is(.hero-entity, .hero-pro
     toggle.setAttribute("aria-expanded", String(state));
     update();
   };
+  // Cut at a content boundary: a card with a circuit keeps the whole map and the race's headline
+  // (the podium on wide screens, the race summary on phones) above the button, never half a map.
+  const KEEP = ".f1-trk, .trk-stage";
+  const phone = matchMedia("(max-width: 700px)");
+  const fit = () => {
+    if (card.classList.contains("is-open")) return;
+    const keep = [...card.querySelectorAll(KEEP + (phone.matches ? ", .f1-race-date" : ", .f1-steps, .f1-podium"))]
+      .filter(n => n.getClientRects().length);
+    if (!keep.length) return;
+    const top = card.getBoundingClientRect().top;
+    const bottom = Math.max(...keep.map(n => n.getBoundingClientRect().bottom - top));
+    // Stop a little below the kept block, before the next row can show a sliver.
+    card.style.setProperty("--card-cut", Math.ceil(bottom + 14) + "px");
+  };
+  phone.addEventListener("change", () => { fit(); update(); });
   const update = () => {
+    fit();
     const opened = card.classList.contains("is-open");
     const clipped = !opened && card.scrollHeight > card.clientHeight + 1;
     card.classList.toggle("is-clipped", clipped);
@@ -75,7 +88,11 @@ document.addEventListener("DOMContentLoaded", () => {
   const root = document.querySelector("#ai-search");
   const modes = [...document.querySelectorAll("[data-ai-mode]")];
   if (!root) {
-    modes.filter(b => b.dataset.aiMode !== "classic").forEach(b => { b.disabled = true; b.title = "AI is available on the first page of All results"; });
+    modes.filter(b => b.dataset.aiMode !== "classic").forEach(b => {
+      b.dataset.elsewhere = "true";
+      b.querySelector(".mode-desc").textContent = b.dataset.aiMode === "balanced"
+        ? "Opens All results with a quick answer" : "Opens this search in AI";
+    });
     return;
   }
   const find = selector => root.querySelector(selector);
@@ -106,7 +123,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const sourceMap = new Map([...sources.children].map(n => [n.dataset.sourceId,
     { id: n.dataset.sourceId, title: n.querySelector("a, strong").textContent.trim(), url: n.dataset.sourceUrl, kind: n.dataset.sourceKind }]));
   const archerMark = () => {
-    const mark = find(".ai-nav-rail .pxmark").cloneNode(true);
+    const mark = find(".ai-bar-brand .pxmark").cloneNode(true);
     mark.setAttribute("width", "14"); mark.setAttribute("height", "14");
     return mark;
   };
@@ -183,7 +200,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const mode = value => modes.forEach(b => {
     const active = b.dataset.aiMode === value;
     b.classList.toggle("is-active", active);
-    b.setAttribute("aria-pressed", String(active));
+    b.setAttribute("aria-checked", String(active));
   });
   const setFooter = text => { if (footer) footer.textContent = text; };
 
@@ -241,7 +258,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (location.pathname.startsWith("/ai")) history.replaceState(null, "", "/search?q=" + encodeURIComponent(root.dataset.query));
     workspace.hidden = true;
     sourcesPanel.open = false;
-    if (!answered() && !busy) mode("classic");
+    mode("classic");
     updatePrompt();
   };
   const hideAnswer = async () => {
@@ -310,7 +327,6 @@ document.addEventListener("DOMContentLoaded", () => {
       if (host && peek.children.length < 4) peek.append(siteBadge(host, source.title));
     }
     find("[data-ai-source-count]").textContent = String(items.length);
-    find("[data-ai-top-count]").textContent = String(items.length);
     find("[data-ai-composer-count]").textContent = String(items.length);
     updateCompare();
   };
@@ -347,7 +363,8 @@ document.addEventListener("DOMContentLoaded", () => {
     const tone = block.kind === "callout" ? " ai-block--" + (block.tone || "key") : "";
     const section = el("section", { class: "ai-block ai-block--" + block.kind + tone });
     if (block.kind === "summary") section.setAttribute("aria-label", "Answer summary");
-    if (block.basis === "excerpts") section.append(el("span", { class: "ai-block-label", text: "From search excerpts · the pages weren't opened" }));
+    if (block.basis === "excerpts") section.append(el("span", { class: "ai-block-label", text: "From search excerpts · the cited pages weren't opened" }));
+    if (block.basis === "single") section.append(el("span", { class: "ai-block-label", text: "One source: " + (block.basis_source || "one site") + " · not confirmed elsewhere" }));
     if (block.kind === "inference") section.append(el("span", { class: "ai-block-label", text: "Archer's take" }));
     if (block.kind === "limitation") section.append(el("span", { class: "ai-block-label", text: "What remains uncertain" }));
     if (block.kind === "callout") section.append(el("span", { class: "ai-block-label", text: (CALLOUT[block.tone] || CALLOUT.key)[0] }));
@@ -597,7 +614,8 @@ document.addEventListener("DOMContentLoaded", () => {
     thread.append(node);
     applySize();
     // Full answer shape while nothing has arrived; a two-line tail while more is still coming.
-    t.skeletons = [pixelSkeleton(part("skeleton"), [0.34, 0, 1, 0.97, 0.9, 0.58, 0, 1, 0.74]), pixelSkeleton(part("skeleton-tail"), [0.92, 0.55])];
+    // Waiting is drawn by the lit line in CSS (.ai-skeleton in workspace.css); nothing to animate here.
+    t.skeletons = [];
     return t;
   };
   const step = (text, stage) => {
@@ -606,7 +624,9 @@ document.addEventListener("DOMContentLoaded", () => {
     list.lastElementChild?.classList.add("is-done");
     list.append(el("li", { "data-stage": stage, text }));
     turn.steps.push(text);
-    turn.part("steps-summary").textContent = "Working · step " + turn.steps.length;
+    // The trace: one dot per step, the newest one live. The line says what Archer is doing now.
+    turn.part("trace").append(el("i"));
+    turn.part("steps-summary").textContent = text;
     if (turn.depth === "research") {
       turn.part("steps").hidden = false;
       if (turn.steps.length === 1 && busy) turn.part("steps").open = true;
@@ -660,32 +680,12 @@ document.addEventListener("DOMContentLoaded", () => {
     syncComposer();
   };
   // ------------------------------------------------------------ composer
-  const depthInput = find("[data-ai-depth]");
-  const depthOptions = [...followup.querySelectorAll("[data-depth]")];
+  const depthInput = find("[data-ai-depth]");  // AI Mode always researches; Balanced is the quick answer.
   const threadContext = find("[data-ai-thread-context]");
   const freshButton = find("[data-ai-fresh]");
   const charCount = find("[data-ai-char-count]");
   let fresh = false;  // ask without the earlier answer as context
-  const setDepth = (value, remember = false) => {
-    depthInput.value = value;
-    depthOptions.forEach(b => {
-      const on = b.dataset.depth === value;
-      b.setAttribute("aria-checked", String(on));
-      b.tabIndex = on ? 0 : -1;
-    });
-    if (remember) try { localStorage.setItem("archer-ai-depth", value); } catch {}
-  };
-  try { if (localStorage.getItem("archer-ai-depth") === "compact") setDepth("compact"); } catch {}
-  depthOptions.forEach(b => {
-    b.addEventListener("click", () => setDepth(b.dataset.depth, true));
-    b.addEventListener("keydown", event => {
-      if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return;
-      event.preventDefault();
-      const next = depthOptions[(depthOptions.indexOf(b) + 1) % depthOptions.length];
-      setDepth(next.dataset.depth, true);
-      next.focus();
-    });
-  });
+  try { localStorage.removeItem("archer-ai-depth"); } catch {}
   const followable = () => turn?.node.dataset.state === "complete" ? turn.runId : "";
   const syncComposer = () => {
     const text = composerInput.value.trim();
@@ -715,7 +715,8 @@ document.addEventListener("DOMContentLoaded", () => {
     const steps = turn.part("steps");
     if (turn.steps.length) {
       turn.part("step-list").lastElementChild?.classList.add("is-done");
-      turn.part("steps-summary").textContent = (success ? "Worked through " : "Stopped after ") + turn.steps.length + (turn.steps.length === 1 ? " step" : " steps");
+      const count = turn.steps.length + (turn.steps.length === 1 ? " step" : " steps");
+      turn.part("steps-summary").textContent = success ? turn.part("label").textContent + " · " + count : "Stopped after " + count;
     }
     steps.open = false;
     if (success) {
@@ -727,8 +728,8 @@ document.addEventListener("DOMContentLoaded", () => {
       if (data.input_tokens != null) meta.title = (data.model_calls || 1) + " model calls · " + (data.input_tokens + data.output_tokens).toLocaleString() + " tokens";
       thread.querySelectorAll("[data-turn-followups]").forEach(n => n.replaceChildren());
       const list = turn.part("followups");
-      // Suggested next questions belong to AI Mode; Balanced has its follow-up line instead.
-      const suggestions = isFull() ? data.followups || [] : [];
+      // Suggested next questions: always in AI Mode, and in Balanced once the card is expanded (CSS).
+      const suggestions = data.followups || [];
       if (suggestions.length) list.append(el("p", { class: "ai-block-label", text: "Ask next" }));
       for (const question of suggestions) {
         const button = el("button", { type: "button", class: "ai-followup-chip" }, el("span", { text: question }), el("span", { class: "ai-followup-arrow", "aria-hidden": "true", text: isFull() ? "→" : "↗" }));
@@ -785,6 +786,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const question = extra.question || root.dataset.query;
     if (!root.dataset.query && extra.question) {
       root.dataset.query = extra.question;
+      find("[data-ai-bar-title]").textContent = extra.question;
       history.replaceState({ archerAI: true }, "", "/ai?q=" + encodeURIComponent(extra.question));
     }
     const body = { snapshot: root.dataset.snapshot, depth: target };
@@ -844,17 +846,25 @@ document.addEventListener("DOMContentLoaded", () => {
       await stop();
       workspace.hidden = true;
       mode("classic");
-      setFooter("Classic mode · no AI used");
+      setFooter(turns().length ? "Classic mode · AI answer hidden" : "Classic mode · no AI used");
       // An explicit Classic choice also disables automatic Balanced on the next search.
       if (defaultMode === "balanced") {
-        try { await request("preferences", { consent, mode: "classic" }); defaultMode = "classic"; const box = find("[data-ai-balanced]"); if (box) box.checked = false; }
+        try { await request("preferences", { consent, mode: "classic" }, { keepalive: true }); defaultMode = "classic"; const box = find("[data-ai-balanced]"); if (box) box.checked = false; }
         catch (error) { openSettings(error.message); }
       }
       updatePrompt();
     } else if (value === "balanced") {
+      if (isFull()) leaveFullView();
       const compact = turns().length && turns().every(n => n.dataset.depth === "compact");
       if (compact && (busy || answered())) { workspace.hidden = false; mode("balanced"); updatePrompt(); }
       else start("compact");
+      // Choosing Balanced is a choice for the searches that follow too, as Classic is.
+      const box = find("[data-ai-balanced]");
+      if (box) box.checked = true;
+      if (consent && configured && defaultMode !== "balanced") {
+        try { await request("preferences", { consent, mode: "balanced" }, { keepalive: true }); defaultMode = "balanced"; }
+        catch (error) { openSettings(error.message); }
+      }
     } else if (turns().some(n => n.dataset.depth === "research") || isFull()) enterFullView();
     else start("research");
   }));
@@ -882,7 +892,9 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   find("[data-ai-settings-cancel]")?.addEventListener("click", closeSettings);
   find("[data-ai-settings-close]").addEventListener("click", closeSettings);
-  find("[data-ai-rail-settings]").addEventListener("click", () => settingsPanel.hidden ? openSettings() : closeSettings());
+  const barSettings = find("[data-ai-bar-settings]");
+  barSettings.addEventListener("click", () => settingsPanel.hidden ? openSettings() : closeSettings());
+  new MutationObserver(() => barSettings.setAttribute("aria-expanded", String(!settingsPanel.hidden))).observe(settingsPanel, { attributes: true, attributeFilter: ["hidden"] });
 
   selectButton.addEventListener("click", () => {
     sourcesPanel.open = true;
@@ -901,10 +913,6 @@ document.addEventListener("DOMContentLoaded", () => {
   find("[data-ai-sources-close]").addEventListener("click", () => {
     if (isFull()) document.body.classList.remove("ai-sources-open");
     else sourcesPanel.open = false;
-  });
-  find("[data-ai-toggle-sources]").addEventListener("click", () => {
-    sourcesPanel.open = true;
-    document.body.classList.toggle("ai-sources-open");
   });
   find("[data-ai-composer-sources]").addEventListener("click", () => {
     sourcesPanel.open = true;
@@ -937,8 +945,6 @@ document.addEventListener("DOMContentLoaded", () => {
   find("[data-ai-begin]").addEventListener("click", () => start("research"));
   // Suggested questions (the product panel, AI Mode's welcome) open research on that exact question.
   document.querySelectorAll("[data-ai-question]").forEach(button => button.addEventListener("click", () => start("research", { question: button.dataset.aiQuestion })));
-  find("[data-ai-back]").addEventListener("click", leaveFullView);
-  find("[data-ai-web]").addEventListener("click", leaveFullView);
   document.addEventListener("keydown", event => {
     // "/" jumps to the composer in AI Mode, as it jumps to the search box elsewhere.
     if (event.key === "/" && isFull() && !followup.hidden && !/input|textarea|select/i.test(document.activeElement.tagName) && !document.activeElement.isContentEditable) {
@@ -1009,6 +1015,13 @@ document.addEventListener("DOMContentLoaded", () => {
     addEventListener("pagehide", () => clearTimeout(timer));
     arm();
   } else updatePrompt();
+  // The bar shows the mode the next search will use: a remembered Balanced is armed from the start.
+  if (!isFull() && defaultMode === "balanced" && consent && configured && !busy && !answered()) mode("balanced");
+  // Balanced chosen on a media tab comes here (workspace.js) and runs once, for this query only.
+  let intent = null;
+  try { intent = JSON.parse(sessionStorage.getItem("archer-mode-intent") || "null"); sessionStorage.removeItem("archer-mode-intent"); } catch {}
+  if (intent && intent.q === root.dataset.query && intent.mode === "balanced" && !isFull() && !busy && !answered())
+    modes.find(b => b.dataset.aiMode === "balanced")?.click();
 });
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -1461,7 +1474,9 @@ document.addEventListener("keydown", (e) => {
 // itself, which used to read as "scrolling down" and made the header flip back and forth.
 const topBar = $(".top");
 if (topBar) {
-  const TRAVEL = 40, LOCK = 380;
+  // Hiding takes a short push down; coming back takes a deliberate scroll up (about three wheel notches),
+  // so a small nudge up while reading doesn't bring the search row back.
+  const TRAVEL = 40, TRAVEL_UP = 280, LOCK = 380;
   let run = 0, lockedUntil = 0, touchY = null, dragging = false, last = scrollY;
   const set = (collapsed) => {
     if (topBar.classList.contains("is-collapsed") === collapsed) return;
@@ -1473,7 +1488,7 @@ if (topBar) {
     if (!dy || performance.now() < lockedUntil || topBar.contains(document.activeElement)) return;
     run = Math.sign(dy) === Math.sign(run) ? run + dy : dy;   // distance travelled in the current direction
     if (run > TRAVEL && scrollY > 80) set(true);
-    else if (run < -TRAVEL) set(false);
+    else if (run < -TRAVEL_UP) set(false);
   };
   addEventListener("wheel", (e) => intent(e.ctrlKey ? 0 : e.deltaY * (e.deltaMode === 1 ? 16 : 1)), { passive: true });
   addEventListener("touchstart", (e) => { touchY = e.touches[0].clientY; }, { passive: true });
@@ -3766,34 +3781,43 @@ for (const shot of $$(".ms-shot, .f1-shot")) {
   });
 }
 
-// Motorsport bento: every cell gets the same width, so the grid reads as one block rather than as rows
-// of different sizes. The column count is chosen to leave the fewest empty cells in the last row while
-// keeping a cell near the width it should occupy; a short last row is fine, a ragged one is not.
-function layoutSpecs(grid) {
-  const cells = [...grid.children];
-  if (!cells.length) return;
+// Tile rows that always fill: the column count keeps a tile near the width it reads best at, and the
+// last row's tiles share that row between them, so a card never ends on a hole or a ragged edge.
+// Used by every card's fact tiles (motorsport and sports bento, AI model facts, esports facts and
+// rosters), including rows drawn later, through the observer below.
+const FILL = [["[data-specs]", 220], [".am-facts", 230], [".es-facts", 150], [".es-roster", 230]];
+function fillRows(grid, size) {
+  if (grid.dataset.filled) return;
+  grid.dataset.filled = "1";
   const fit = () => {
+    const cells = [...grid.children].filter((c) => !c.hidden && getComputedStyle(c).display !== "none");
     const width = grid.clientWidth;
-    if (!width) return;
+    if (!cells.length || !width) return;
     const gap = parseFloat(getComputedStyle(grid).columnGap) || 10;
-    const ideal = width / 220;                      // how many cells would sit at the right width
-    let cols = cells.length, score = Infinity;
-    for (let c = 2; c <= Math.min(7, cells.length); c++) {
-      const rows = Math.ceil(cells.length / c);
-      const waste = rows * c - cells.length;
-      // Straying from the width a cell should have costs more than an empty slot, but a last row
-      // holding a single cell is the one shape that really reads as broken.
-      const s = Math.abs(c - ideal) * 2 + waste * 1.5 + (rows > 1 && cells.length % c === 1 ? 4 : 0);
+    const ideal = width / size;                     // how many tiles would sit at the right width
+    let cols = Math.min(2, cells.length), score = Infinity;
+    // Two columns at least (a phone fits two tiles side by side); one only for a single tile.
+    for (let c = Math.min(2, cells.length); c <= Math.min(7, cells.length); c++) {
+      const rows = Math.ceil(cells.length / c), last = cells.length - (rows - 1) * c;
+      // Near the right width matters most; an uneven last row costs a little (it widens to fill),
+      // a last row of one tile spanning the card costs more.
+      const s = Math.abs(c - ideal) * 2 + (last < c ? 1 : 0) + (rows > 1 && last === 1 ? 3 : 0);
       if (s < score) { score = s; cols = c; }
     }
-    // Half a pixel spare, so rounding never wraps the last cell onto a line of its own.
-    cells.forEach((cell) => cell.style.setProperty("--cell-w", `calc((100% - ${(cols - 1) * gap}px) / ${cols} - 0.5px)`));
-    grid.classList.add("is-laid");
+    const lastRow = cells.length - (Math.ceil(cells.length / cols) - 1) * cols;
+    // Half a pixel spare, so rounding never wraps a tile onto a line of its own.
+    const share = (n) => `calc((100% - ${(n - 1) * gap}px) / ${n} - 0.5px)`;
+    cells.forEach((cell, i) => cell.style.setProperty("--cell-w", share(i >= cells.length - lastRow ? lastRow : cols)));
+    grid.classList.add("is-filled");
   };
   new ResizeObserver(fit).observe(grid);
+  new MutationObserver(fit).observe(grid, { childList: true });
   fit();
 }
-$$("[data-specs]").forEach((grid) => layoutSpecs(grid));
+const fillAll = () => { for (const [sel, size] of FILL) $$(sel).forEach((grid) => fillRows(grid, size)); };
+fillAll();
+new MutationObserver((records) => { if (records.some((r) => r.addedNodes.length)) fillAll(); })
+  .observe(document.body, { childList: true, subtree: true });
 
 // Bento rows: as many columns as fit (tiles at least `min` wide, at most six), then the tiles shared out
 // evenly across the rows, shorter rows first, each row's tiles splitting its width. No row is left short.
@@ -5342,46 +5366,3 @@ if (home) {
 }
 const serpField = $(".serp-field");
 if (serpField) dotField(serpField, { pitch: 10, sq: 7.5, density: 0.55, curve: 0.55, ink: 0.8 });
-
-// Each square represents a ranked link. Filtering is local and never repeats a search.
-const siteIndex = document.querySelector(".site-index");
-if (siteIndex) {
-  const groups = new Map();
-  for (const row of webResults) {
-    const host = row.querySelector(".result-site").hostname.replace(/^www\./, "");
-    if (!groups.has(host)) groups.set(host, new Set());
-    groups.get(host).add(row);
-  }
-  if (groups.size > 1) {
-    const options = siteIndex.querySelector(".site-options");
-    const all = new Set(webResults);
-    const leaders = [...webResults].slice(0, 30);
-    for (const [label, rows] of [["All sites", all], ...groups]) {
-      const option = document.createElement("button");
-      option.type = "button";
-      option.setAttribute("aria-pressed", String(rows === all));
-      const name = document.createElement("span");
-      name.textContent = label;
-      const count = document.createElement("span");
-      count.textContent = rows.size;
-      const dots = document.createElement("span");
-      dots.className = "rank-dots";
-      dots.setAttribute("aria-hidden", "true");
-      for (const row of leaders) {
-        const dot = document.createElement("i");
-        if (rows.has(row)) dot.className = "hit";
-        dots.append(dot);
-      }
-      option.append(name, dots, count);
-      option.addEventListener("click", () => {
-        for (const button of options.children) button.setAttribute("aria-pressed", String(button === option));
-        for (const row of webResults) row.hidden = !rows.has(row);
-        resultArea.classList.toggle("by-site", rows !== all);
-        siteIndex.querySelector("[role=status]").textContent = label + ", " + rows.size + " web links";
-        if (resultArea.getBoundingClientRect().top < 0) resultArea.scrollIntoView({block: "start"});
-      });
-      options.append(option);
-    }
-    siteIndex.hidden = false;
-  }
-}

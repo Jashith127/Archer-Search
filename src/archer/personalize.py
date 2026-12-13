@@ -78,6 +78,17 @@ HALF_LIFE_DAYS = 30
 # rather than steers.
 W_RANK, W_SEMANTIC, W_AFFINITY = 0.6, 0.25, 0.15
 PREF_BONUS = {1: 0.35, -1: -0.35}
+
+
+def pref_bonus(pref: int, fit: float) -> float:
+    """A lowered site always sinks; a raised one rises only as far as its page fits the search.
+
+    A raise means "prefer this site when it has what I asked", not "put it first": a raised
+    Wikipedia's "List of individual dogs" outranked every page about the series a question named.
+    The scale is the one habit uses below (`topical_fit`, title and address words)."""
+    bonus = PREF_BONUS.get(pref, 0.0)
+    return bonus * min(1.0, 0.15 + 3 * fit) if bonus > 0 else bonus
+
 # Sites you use, from an imported browser history (browser_history.py): up to W_FAMILIAR for a site
 # visited FAMILIAR_FULL times or more (typed visits count double), fading with time since the last.
 W_FAMILIAR = 0.06
@@ -537,7 +548,7 @@ class Personalizer:
             scored = []
             for i, result in enumerate(kept):
                 rank = W_RANK / (1 + 0.25 * i)
-                preference = PREF_BONUS.get(site_pref(result.host, prefs), 0.0)
+                preference = pref_bonus(site_pref(result.host, prefs), topical_fit(q, result))
                 repeat = 0.55 if exact and result.url == exact["url"] else 0.0
                 scored.append((rank + quality[i] + 0.12 * topical_fit(q, result) + preference + repeat, result))
             kept = [result for _, result in sorted(scored, key=lambda pair: pair[0], reverse=True)]
@@ -602,10 +613,10 @@ class Personalizer:
             for i, r in enumerate(kept):
                 rank = 1 / (1 + 0.25 * i)  # the provider's order, independent of page length
                 aff = 1 - np.exp(-affinity.get(r.host, 0.0)) if opened[r.host] >= 2 else 0.0
-                pref = PREF_BONUS.get(site_pref(r.host, prefs), 0.0)
+                fit = topical_fit(q, r)
+                pref = pref_bonus(site_pref(r.host, prefs), fit)
                 revisit = 0.08 if r.url in visits else 0.0
                 known = familiar.get(r.host) or familiar.get(r.host.partition(".")[2], 0.0)
-                fit = topical_fit(q, r)
                 habit = (W_AFFINITY * aff + revisit) * min(1.0, 0.15 + 3 * fit)
                 habit += W_FAMILIAR * known * (0.15 + 0.85 * fit)
                 if r.url in dismissed:

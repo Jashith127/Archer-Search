@@ -4,18 +4,14 @@
   data-configured="{{ 'true' if ai.configured else 'false' }}" data-consent="{{ 'true' if ai.consent else 'false' }}"
   data-default="{{ ai.default_mode }}" data-query="{{ v.q }}" data-fullview="{{ 'true' if ai_view else 'false' }}"
   data-eligible="{{ 'true' if ai.eligible else 'false' }}" aria-label="Archer AI">
-  <aside class="ai-nav-rail" aria-label="AI navigation">
-    <a href="/" aria-label="Archer home">{{ pixel_mark(30) }}</a>
-    <a href="/ai" aria-label="New AI conversation" title="New conversation"><svg aria-hidden="true"><use href="#u-pen"/></svg></a>
-    <button type="button" data-ai-back aria-label="Back to web results" title="Web results"><svg aria-hidden="true"><use href="#u-list"/></svg></button>
-    <button type="button" data-ai-rail-settings aria-label="AI settings" title="AI settings"><svg aria-hidden="true"><use href="#u-shield"/></svg></button>
-  </aside>
+  {# AI Mode's bar: the same frame as the results page. The mode switcher (workspace.js) is the one way back to links. #}
   <header class="ai-full-top">
-    <nav class="ai-full-tabs" aria-label="Views">
-      <span class="ai-full-tab is-active" aria-current="page"><svg aria-hidden="true"><use href="#u-sparkle"/></svg>AI Mode</span>
-      <button type="button" class="ai-full-tab" data-ai-web><svg aria-hidden="true"><use href="#i-globe"/></svg>All results</button>
-    </nav>
-    <button type="button" class="ai-full-sources" data-ai-toggle-sources aria-label="Show sources"><svg aria-hidden="true"><use href="#u-layers"/></svg><span data-ai-top-count>{{ ai.sources|length }}</span></button>
+    <a class="ai-bar-brand" href="/" aria-label="Archer home">{{ pixel_mark(26) }}<b aria-hidden="true">Archer</b></a>
+    <h1 class="ai-bar-title" data-ai-bar-title>{{ v.q or "New conversation" }}</h1>
+    <a class="ai-bar-new" href="/ai" title="Start a new conversation"><svg aria-hidden="true"><use href="#u-pen"/></svg><span>New</span></a>
+    <span class="ai-bar-slot" data-ai-modes-slot></span>
+    <a class="ai-bar-icon" href="/history" aria-label="History" title="History"><svg aria-hidden="true"><use href="#u-clock"/></svg></a>
+    <button type="button" class="ai-bar-icon" data-ai-bar-settings aria-label="AI settings" title="AI settings" aria-expanded="false"><svg aria-hidden="true" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></g></svg></button>
   </header>
 
   {# Classic: a quiet, contextual way in. Shown only when a question would benefit, or an answer is waiting. #}
@@ -53,14 +49,15 @@
   </div>
 
   <div class="ai-workspace" data-ai-workspace hidden>
+    <canvas class="ai-field" data-matrix="field" aria-hidden="true"></canvas>
     <div class="ai-reading">
       <div class="ai-main">
       <div class="ai-thread" data-ai-thread>
         <div class="ai-welcome" data-ai-welcome>
-          {{ pixel_mark(40, 'ai-welcome-mark') }}
+          <canvas class="ai-signal" data-matrix="spark" aria-hidden="true"></canvas>
           <h2>{% if v.q %}{{ v.q }}{% else %}What do you want to understand?{% endif %}</h2>
-          <p>Archer searches, reads the sources and uses its own tools, then answers with citations you can check.</p>
-          <button type="button" class="ai-button ai-button--primary" data-ai-begin{% if not v.q %} hidden{% endif %}>Research this <span aria-hidden="true">↗</span></button>
+          <p>Archer searches, reads the pages it trusts and answers with sources you can open.</p>
+          {% if v.q %}<button type="button" class="ai-begin" data-ai-begin>Research this <span aria-hidden="true">→</span></button>{% else %}<button type="button" data-ai-begin hidden></button>{% endif %}
           {% if v.hero and v.hero.kind == "product" %}
           {# A product search: the questions people ask about something they might buy. #}
           <div class="ai-welcome-asks">
@@ -69,12 +66,9 @@
           {% endif %}
         </div>
       </div>
-      {# The composer: what the next question builds on, how deep to go, and one send/stop button. #}
+      {# The composer: one field, what it builds on, and one send/stop button. AI Mode always researches. #}
       <form class="ai-followup" data-ai-followup hidden>
-        <div class="ai-composer-context-row" data-ai-thread-context hidden>
-          <span class="ai-composer-thread"><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M4 2v6.5A2.5 2.5 0 0 0 6.5 11H13m-3-3 3 3-3 3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span data-ai-thread-label>Following up on the answer above</span></span>
-          <button type="button" class="ai-composer-fresh" data-ai-fresh aria-pressed="false" title="Ask without the earlier answer as context">New question</button>
-        </div>
+        <input type="hidden" id="ai-depth" data-ai-depth value="research">
         <div class="ai-composer-input">
           {{ pixel_mark(18, 'ai-composer-mark') }}
           <label class="sr-only" for="ai-question">Ask Archer</label>
@@ -82,15 +76,19 @@
         </div>
         <div class="ai-composer-toolbar">
           <div class="ai-composer-context">
-            <input type="hidden" id="ai-depth" data-ai-depth value="research">
-            <div class="ai-depth" role="radiogroup" aria-label="Answer depth">
-              <button type="button" role="radio" class="ai-depth-option" data-depth="compact" aria-checked="false" title="Quick: one AI call from the sources already found">Quick</button>
-              <button type="button" role="radio" class="ai-depth-option" data-depth="research" aria-checked="true" title="Research: reads pages and uses Archer's tools before answering">Research</button>
+            <span class="ai-composer-thread" data-ai-thread-context hidden><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M4 2v6.5A2.5 2.5 0 0 0 6.5 11H13m-3-3 3 3-3 3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span data-ai-thread-label>Following up on the answer above</span><button type="button" class="ai-composer-fresh" data-ai-fresh aria-pressed="false" title="Ask without the earlier answer as context">New question</button></span>
+            {% if not v.q %}
+            <div class="ai-starters" aria-label="Start a question">
+              {% for action, prompt in [("Compare", "Compare the trade-offs between "), ("Explain", "Explain how this works, with an example: "), ("Find sources", "Find primary sources for this claim: ")] %}
+              <button type="button" data-starter="{{ prompt }}" aria-describedby="starter-note">{{ action }}</button>
+              {% endfor %}
+              <span class="sr-only" id="starter-note">Starts your question in the box without sending it.</span>
             </div>
-            <button type="button" class="ai-composer-sources" data-ai-composer-sources aria-label="Show sources" title="Inspect or select sources"><svg aria-hidden="true"><use href="#u-layers"/></svg><span data-ai-composer-count>{{ ai.sources|length }}</span><span class="ai-composer-sources-word"> sources</span></button>
+            {% endif %}
+            <button type="button" class="ai-composer-sources" data-ai-composer-sources aria-label="Show sources" title="Sources"><svg aria-hidden="true"><use href="#u-layers"/></svg><span data-ai-composer-count>{{ ai.sources|length }}</span><span class="ai-composer-sources-word"> sources</span></button>
           </div>
           <div class="ai-composer-controls">
-            <span class="ai-composer-hint" data-ai-composer-hint aria-hidden="true"><kbd>Enter</kbd> send <kbd>Shift</kbd><kbd>Enter</kbd> new line</span>
+            <span class="ai-composer-hint" data-ai-composer-hint aria-hidden="true"><kbd>Enter</kbd> to send</span>
             <span class="ai-composer-count" data-ai-char-count aria-live="polite" hidden></span>
             <button type="submit" class="ai-composer-send" aria-label="Send" title="Send to {{ ai.model|replace('-', ' ') }}" disabled><svg class="ai-send-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="ai-stop-label"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor"/></svg>Stop</span></button>
           </div>
@@ -99,6 +97,7 @@
       </div>
       <details class="ai-sources" data-ai-sources>
         <summary><span class="ai-sources-title">Sources</span><span class="ai-count" data-ai-source-count>{{ ai.sources|length }}</span><span class="ai-sources-peek" data-ai-sources-peek aria-hidden="true">{% for source in ai.sources if source.url %}{% if loop.index <= 4 %}{{ site_badge(source.url.split('/')[2], source.title) }}{% endif %}{% endfor %}</span></summary>
+        <p class="source-empty">Sources appear here as Archer reads. Select two to four to compare them.</p>
         <div class="ai-sources-tools">
           <button type="button" class="ai-link" data-ai-select aria-pressed="false">Select to compare</button>
           <button type="button" class="ai-icon-button ai-sources-close" data-ai-sources-close aria-label="Close sources"><svg aria-hidden="true"><use href="#i-x"/></svg></button>
@@ -126,7 +125,7 @@
   {# One conversation turn; archer.js clones it for every question. #}
   <template data-ai-turn-template>
     <article class="ai-turn" aria-busy="false">
-      <p class="ai-query-bubble" data-turn-query></p>
+      <h2 class="ai-query-bubble" data-turn-query></h2>
       <header class="ai-turn-head">
         <p class="hero-badge ai-badge"><span class="hero-badge-icon">{{ pixel_mark(14, 'ai-mark') }}</span><span data-turn-label>AI answer</span><span class="hero-badge-extra" data-turn-status role="status" aria-live="polite">Gathering the evidence</span></p>
         <span class="ai-turn-head-actions">
@@ -137,10 +136,10 @@
         </span>
       </header>
       <div class="ai-visuals" data-turn-visuals hidden></div>
-      <details class="ai-steps" data-turn-steps hidden><summary data-turn-steps-summary>Working</summary><ol data-turn-step-list></ol></details>
+      <details class="ai-steps" data-turn-steps hidden><summary><span class="ai-trace" data-turn-trace aria-hidden="true"></span><span data-turn-steps-summary>Working</span></summary><ol data-turn-step-list></ol></details>
       <div class="ai-error" data-turn-error role="alert" hidden><p data-turn-error-text></p><button type="button" class="ai-button ai-button--small" data-turn-retry-error>Try again</button></div>
       <div class="ai-answer" data-turn-answer><div class="ai-tool-cards" data-turn-cards></div></div>
-      <div class="ai-skeleton" aria-hidden="true"><canvas data-turn-skeleton></canvas><canvas data-turn-skeleton-tail></canvas></div>
+      <div class="ai-skeleton lit-wait" aria-hidden="true"></div>
       <button type="button" class="ai-more" data-turn-more>Show full answer</button>
       <footer class="ai-turn-foot" hidden data-turn-foot>
         {# Balanced: one line to keep the conversation going; it continues in AI Mode with this answer as context. #}

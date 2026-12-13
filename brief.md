@@ -78,3 +78,47 @@ Verification on the installed build and the isolated test servers
 - Timed five Chromium navigations through local SearXNG, Classic, history and personalization off. In order, Python pathlib rename, Monaco GP, GitHub, green screen key Premiere Pro and a repeat of the first. First visible web link in milliseconds, baseline 1312, 903, 835, 1049, 31. Final 994, 793, 700, 888, 118. Median 903 to 793. Small sample only, including one slower repeat.
 - 629 Python tests passed. Browser fixtures passed for site filtering, navigation, cards and simulated AI answers. Installed build verified on port 4747, all 14 application files match. The Python query returned 24 links, with raised YouTube first and the docs second.
 - Design review, Achromatic ledger, seed 2037776486, existing dark DM Sans palette, no redraw. The site selector maps the first 30 web links onto Archer's dots. Before, low contrast, unused space and mobile mode controls missing. After, the selector uses the desktop margin, domains are readable and mobile users have mode controls. Inspector went from two failures and two warnings to zero at all three widths. Subjective scores, design 8, usability 8, creativity 8, content 8. The mobile site list still needs horizontal scrolling on long lists.
+
+## Archer UI redesign
+- [x] Commit the prior tracked changes before UI work (8426a76).
+- [x] Preserve homepage layout and behavior (home template and composer untouched; workspace assets stay off the homepage).
+- [x] Redesign results, media, custom cards and AI workspace (horizontal header by request, December 13).
+- [ ] Redesign history, companion settings and setup (history verified; companion and setup unchanged this round, not re-reviewed).
+- [x] Keep the pixel mark, dot field, DM Sans, quiet dark materials and interactive visualizations.
+- [x] Verify navigation and core interactions, review at 1440, 768 and 390 px, refine and recheck.
+
+User direction, December 13: navigation goes back to horizontal (query row, then result types), with more character,
+and the Classic / Balanced / AI switcher becomes a dropdown in the search bar that shows the mode the next search uses.
+
+Verified on isolated fixtures (4749 AI, 4752 history, 4759 gated personal search, 4765 race and AI):
+- 629 Python tests pass. history.browser.cjs passes. personal_search.browser.cjs passes gated, and with
+  ARCHER_ACCEPTANCE (19 PASS lines, AI fixtures chosen through the dropdown).
+- Dropdown: Alt+M opens, arrows move focus with zero AI requests, Escape returns focus to the trigger,
+  Balanced runs one answer and is remembered, AI moves the switcher into AI Mode's top bar, no overflow at 1440/768/390.
+- Monaco GP card: whole circuit and podium above "Show full card" at 1440; full map and race summary on phones.
+
+## AI Mode redesign, December 13
+
+User direction: redesign AI Mode's UX and UI in Archer's own language. Keep the staggered reveal, the dot skeleton
+and the letter-decode reveal. Remove the doubled web-results ways out (the "AI Mode / All results" tabs and the rail's
+list button) and the Quick / Research switch. AI settings may stay, in one place.
+
+- [x] A1 One shell shared with the results page: frame, 60 px bar with the Archer mark and name, one sheet (15 px radius).
+- [x] A2 One way out: the Classic / Balanced / AI switcher in the bar. No tabs, no icon rail, no list button.
+- [x] A3 No depth switch: AI Mode always researches; Balanced is the quick tier. No stale "compact" preference applied.
+- [x] A4 AI settings in one place (the bar), opening the existing consent dialog. No per-turn settings button.
+- [x] A5 Each turn: the question as the heading, a dot-cell trace of the research steps (expandable), the answer, actions, follow-ups.
+- [x] A6 Sources beside the answer at 1101 px and up (the results page's right-rail language); a drawer from the composer below that.
+- [x] A7 Welcome: chevron in the dot field, a direct question, starters and the composer grouped, no empty sources box.
+- [x] A8 Kept: staggered reveal, dot skeleton, decode reveal, citations, compare, follow-ups, calculators, stop, restore.
+- [x] A9 No overflow and usable at 1440, 768 and 390; reduced motion respected; keyboard focus visible.
+  (Overflow 0 at 390. Reduced-motion rules added for the new live dots; not separately screenshotted.)
+- [x] A10 House rules: no gradients, glows, glass, coloured left-border blocks, monospace labels, uppercase tracking.
+- [x] A11 Tests: pytest passes; tests/ai.browser.cjs passes (updated only where the removed controls were used).
+
+Verified December 13 on the AI fixture (4749): 637 Python tests pass; tests/ai.browser.cjs and
+tests/personal_search.browser.cjs pass; design inspector 0 FAIL 0 WARN at 1440/768/390 on /ai; lint clean on the
+template, two allowed shadow warnings in the CSS (the settings popover and the sources drawer float).
+ai.browser.cjs changes: Classic through the switcher replaces the removed "All results" tab; new checks for no tabs,
+no depth switch, trace dots and the bar's AI settings; the Stop step asks a fresh question (a saved answer
+for the old one came back instantly, leaving nothing to stop); usage reads the first of its two displays.

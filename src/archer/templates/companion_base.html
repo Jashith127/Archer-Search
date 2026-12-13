@@ -11,6 +11,7 @@
 <link rel="stylesheet" href="{{ asset('archer.css') }}">
 <link rel="stylesheet" href="{{ asset('companion.css') }}">
 <script src="{{ asset('companion.js') }}" defer></script>
+{% include "workspace_assets.html" %}
 </head>
 <body class="companion {% block body_class %}{% endblock %}" data-csrf="{{ csrf }}">
 {% include "icons.html" %}
