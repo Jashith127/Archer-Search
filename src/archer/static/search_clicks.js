@@ -6,7 +6,7 @@
   const remember = (event) => {
     if (event.type === "auxclick" && event.button !== 1) return;
     const link = event.target.closest("a[href]");
-    const main = link?.closest("main[data-history]");
+    const main = link?.closest("[data-history]");
     const item = link?.closest("[data-result], .discussion, [data-recall], .news-item");
     if (!main || !item || !/^https?:\/\//.test(link.href) || sent.has(link.href)) return;
     sent.add(link.href);

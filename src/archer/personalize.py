@@ -293,7 +293,7 @@ class Personalizer:
     def __init__(self, history: History, emb: Embeddings = default_embeddings):
         self.history = history
         self.emb = emb
-        self._docs: OrderedDict[tuple[str, str], np.ndarray] = OrderedDict()
+        self._docs: OrderedDict[tuple[str, str, int], np.ndarray] = OrderedDict()
         # History vectors by (kind, model), loaded from SQLite once and kept until something is deleted.
         self._stored: dict[tuple[str, str], tuple[int, dict[str, np.ndarray]]] = {}
         self._thresholds: dict[str, float] = {}
@@ -494,8 +494,10 @@ class Personalizer:
 
     async def _docs_for(self, model: str, results: list) -> np.ndarray:
         texts, keys, out = [], [], [None] * len(results)
+        # A result URL can return different snippets for different searches.
+        cache_keys = [(model, r.url, hash((r.title, r.content))) for r in results]
         for i, r in enumerate(results):
-            key = (model, r.url)
+            key = cache_keys[i]
             if key in self._docs:
                 out[i] = self._docs[key]
                 self._docs.move_to_end(key)
@@ -503,12 +505,13 @@ class Personalizer:
                 keys.append(i)
                 texts.append(f"{r.title}. {r.content}")
         if texts:
-            used, vecs = await self.emb.encode(texts)
+            # Match _query's blended space, including the lexical dimensions.
+            used, vecs = await self._combine(texts)
             if used != model:
                 return np.zeros((len(results), 1), dtype=np.float32)
             for i, vec in zip(keys, vecs):
                 out[i] = vec
-                self._docs[(model, results[i].url)] = vec
+                self._docs[cache_keys[i]] = vec
             while len(self._docs) > _DOC_CACHE_MAX:
                 self._docs.popitem(last=False)
         return np.stack(out) if out else np.zeros((0, 1), dtype=np.float32)
@@ -587,7 +590,7 @@ class Personalizer:
                 opened[c["host"]] += 1
 
         if rerank and len(kept) > 1:
-            docs = await self._docs_for(self.emb.active().name, kept)
+            docs = await self._docs_for(model, kept)
             sem = docs @ qvec if docs.shape[1] == qvec.shape[0] else np.zeros(len(kept))
             spread = float(sem.max() - sem.min()) if len(sem) else 0.0
             sem_n = (sem - sem.min()) / spread if spread > 0.05 else np.full(len(kept), 0.5)
@@ -605,6 +608,8 @@ class Personalizer:
                 fit = topical_fit(q, r)
                 habit = (W_AFFINITY * aff + revisit) * min(1.0, 0.15 + 3 * fit)
                 habit += W_FAMILIAR * known * (0.15 + 0.85 * fit)
+                if r.url in dismissed:
+                    habit = 0.0
                 clicked = 0.55 if exact and r.url == exact["url"] else 0.0
                 score = W_RANK * rank + w_sem * float(sem_n[i]) + pref + quality[i] + habit + clicked
                 scored.append((score, -i, r))
@@ -619,7 +624,7 @@ class Personalizer:
                 note = "raised"
             elif pref == -1:
                 note = "lowered"
-            elif opened[r.host] >= 2 and affinity.get(r.host, 0) >= 0.8:
+            elif r.url not in dismissed and opened[r.host] >= 2 and affinity.get(r.host, 0) >= 0.8:
                 note = "often"
             visit = visits.get(r.url)
             tagged.append(replace(r, visited=visit["last"] if visit else 0.0, personal=note))

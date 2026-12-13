@@ -521,3 +521,12 @@ def test_suggest_keeps_relevance_aligned_with_past_searches(client):
     data = client.get("/suggest", params={"q": "zen"}).json()
     relevance = data[4]["google:suggestrelevance"]
     assert len(relevance) == len(data[1]) <= 8 and relevance[0] == max(relevance)
+
+
+def test_semantic_results_use_query_dimensions_and_refresh_changed_snippets(store):
+    ranker = Personalizer(store, Concepts())
+    items = [result("https://a.example/1", "Guide", "pasta recipe"),
+             result("https://b.example/2", "Guide", "monitor display")]
+    assert run(ranker.personalize("screen resolution", items)).results[0].host == "b.example"
+    items[0].content, items[1].content = items[1].content, items[0].content
+    assert run(ranker.personalize("screen resolution", items)).results[0].host == "a.example"

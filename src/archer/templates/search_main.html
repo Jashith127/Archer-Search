@@ -65,6 +65,13 @@
       {% include "related.html" %}
       {% include "pager.html" %}
     </div>
+    {% if v.results|length >= 3 %}
+    <aside class="site-index" aria-label="Filter web links by site" hidden>
+      <h2>Sites on this page</h2>
+      <div class="site-options"></div>
+      <span class="sr-only" role="status"></span>
+    </aside>
+    {% endif %}
   </div>
   {% else %}
     {% include "tab_" ~ v.tab ~ ".html" %}

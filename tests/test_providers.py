@@ -478,3 +478,30 @@ def test_browser_search_setup_spots_engines_without_suggestions(tmp_path, monkey
     setup = companion.search_setup("helium", ("http://archer.localhost:4747/search?q=",))
     assert setup["state"] == expected
     assert companion.search_setup("opera", ("http://archer.localhost:4747/search?q=",)) is None
+
+
+def test_interactive_partial_response_and_research_budget(monkeypatch):
+    from archer.searxng import research_search, TIME_LIMIT, INTERACTIVE_LIMIT
+    monkeypatch.setattr(settings, "search_provider", "searxng")
+    monkeypatch.setattr(settings, "search_fallback", True)
+    limits = []
+
+    def reply(request):
+        limits.append(float(request.url.params["timeout_limit"]))
+        return httpx.Response(200, json={
+            "results": [None, {"url": "https://example.org/", "title": "Useful", "content": 42, "engines": [1, "a"]}],
+            "answers": None, "corrections": {}, "unresponsive_engines": [[], ["a", "timeout"], None],
+        })
+
+    async def go():
+        async with mock(reply) as http:
+            service = Search(http)
+            answer = await service.search("first")
+            assert answer.results[0].title == "Useful" and answer.results[0].engines == ["a"]
+            assert answer.unresponsive == [("a", "timeout")]
+            await research_search(service, "second")
+            monkeypatch.setattr(settings, "search_fallback", False)
+            await service.search("third")
+
+    run(go())
+    assert limits == [INTERACTIVE_LIMIT, TIME_LIMIT, TIME_LIMIT]

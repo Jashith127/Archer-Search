@@ -87,3 +87,28 @@ def test_cards_rank_first_and_take_label_is_not_doubled():
     block = validate_block({"kind": "inference", "text": "Archer's take: buy it on discount.",
                             "citations": [bundle[0].id]}, bundle)
     assert block["text"] == "buy it on discount."
+
+
+def test_comparison_keeps_pinned_sources_and_version_match():
+    from archer.ai_service import useful_evidence
+    from archer.evidence import Evidence
+    old = Evidence("S1", "Pixel 9 review", "https://gsmarena.com/9", "Review of Pixel 9")
+    new = Evidence("S2", "Pixel 10 review", "https://example.org/10", "Review of Pixel 10")
+    other = Evidence("S3", "Different name", "https://other.org", "Unrelated heading")
+    assert ranked_evidence([old, new], "pixel 10 review")[0] is new
+    assert set(e.id for e in useful_evidence([old, new, other], "pixel 10 review", ["S1", "S3"])[:2]) == {"S1", "S3"}
+
+
+def test_late_passage_reaches_answer_context():
+    from archer.ai_service import relevant_passage
+    page = "Contents and introduction. " * 100 + "Use Ultra Key and choose Key Color." + " Footer" * 200
+    excerpt = relevant_passage(page, "ultra key color", 300)
+    assert "Ultra Key and choose Key Color" in excerpt and len(excerpt) <= 300
+
+
+def test_answer_cache_distinguishes_identical_snippets_with_new_citations():
+    from archer.ai_service import evidence_signature
+    from archer.evidence import Evidence
+    a = Evidence("S1", "Same", "https://a.example/", "Same excerpt")
+    b = Evidence("S1", "Same", "https://b.example/", "Same excerpt")
+    assert evidence_signature([a]) != evidence_signature([b])

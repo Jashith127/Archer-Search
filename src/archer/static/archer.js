@@ -5342,3 +5342,46 @@ if (home) {
 }
 const serpField = $(".serp-field");
 if (serpField) dotField(serpField, { pitch: 10, sq: 7.5, density: 0.55, curve: 0.55, ink: 0.8 });
+
+// Each square represents a ranked link. Filtering is local and never repeats a search.
+const siteIndex = document.querySelector(".site-index");
+if (siteIndex) {
+  const groups = new Map();
+  for (const row of webResults) {
+    const host = row.querySelector(".result-site").hostname.replace(/^www\./, "");
+    if (!groups.has(host)) groups.set(host, new Set());
+    groups.get(host).add(row);
+  }
+  if (groups.size > 1) {
+    const options = siteIndex.querySelector(".site-options");
+    const all = new Set(webResults);
+    const leaders = [...webResults].slice(0, 30);
+    for (const [label, rows] of [["All sites", all], ...groups]) {
+      const option = document.createElement("button");
+      option.type = "button";
+      option.setAttribute("aria-pressed", String(rows === all));
+      const name = document.createElement("span");
+      name.textContent = label;
+      const count = document.createElement("span");
+      count.textContent = rows.size;
+      const dots = document.createElement("span");
+      dots.className = "rank-dots";
+      dots.setAttribute("aria-hidden", "true");
+      for (const row of leaders) {
+        const dot = document.createElement("i");
+        if (rows.has(row)) dot.className = "hit";
+        dots.append(dot);
+      }
+      option.append(name, dots, count);
+      option.addEventListener("click", () => {
+        for (const button of options.children) button.setAttribute("aria-pressed", String(button === option));
+        for (const row of webResults) row.hidden = !rows.has(row);
+        resultArea.classList.toggle("by-site", rows !== all);
+        siteIndex.querySelector("[role=status]").textContent = label + ", " + rows.size + " web links";
+        if (resultArea.getBoundingClientRect().top < 0) resultArea.scrollIntoView({block: "start"});
+      });
+      options.append(option);
+    }
+    siteIndex.hidden = false;
+  }
+}

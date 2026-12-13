@@ -12,7 +12,7 @@ import httpx
 from archer import warm
 from archer.config import settings
 from archer.imagerank import rank_images
-from archer.quality import destination_evidence, site_label
+from archer.quality import canonical, destination_evidence, site_label
 from archer.query import PLACE_TYPES, Query, classify
 from archer.searxng import Result, SearchResponse, SearXNG, suggestion_terms
 from archer.sources import aimodels, crypto, dictionary, f1, fx, modelprices, places, products, translate, weather, wiki
@@ -477,14 +477,14 @@ def _music_choice(query: Query, hero: Hero | None, results: list[Result]) -> Her
 # --------------------------------------------------------------------- build
 
 # How long finished results wait for a knowledge panel that is still loading before going out without it.
-HERO_GRACE = 0.12
+HERO_GRACE = 0.016
 
 
 async def build(searx: SearXNG, ext: httpx.AsyncClient, q: str, tab: str, page: int, about: str = "",
-                defer: bool = False, on_hero=None) -> View:
+                defer: bool = False, on_hero=None, query: Query | None = None) -> View:
     """Build the result list and give the complete card decision one grace window."""
 
-    query = classify(q, settings.home_currency)
+    query = query or classify(q, settings.home_currency)
     view = View(q=query.text, tab=tab, page=page, query=query)
     first_page_all = tab == "all" and page == 1
 
@@ -577,19 +577,12 @@ async def _hero_phase(view: View, ext: httpx.AsyncClient, query: Query, response
         view.hero = _quick_answer(response)
 
 
-def _page_key(url: str) -> str:
-    """The page a result URL points at, ignoring scheme, www, a trailing slash and the fragment."""
-    parts = urlsplit(url)
-    host = (parts.hostname or "").removeprefix("www.")
-    return f"{host}{parts.path.rstrip('/')}?{parts.query}".casefold()
-
-
 def dedupe(results: list[Result]) -> list[Result]:
     """Drop repeats: the same page under another URL form, or the same title on the same site
     (docs that serve one page at /beta/... and /..., mirrors of one article). The first, best-ranked copy stays."""
     seen, out = set(), []
     for r in results:
-        keys = {_page_key(r.url), (r.host.casefold(), " ".join(r.title.split()).casefold())}
+        keys = {canonical(r.url), (r.host.casefold(), " ".join(r.title.split()).casefold())}
         if keys & seen:
             continue
         seen |= keys
@@ -605,7 +598,9 @@ def _results(view: View, query: Query, response: SearchResponse) -> None:
         else:
             results.sort(key=lambda result: -destination_evidence(query.text, result))
         view.discussions = [r for r in results if DISCUSSION_HOSTS.search(r.host)][:4]
-        if len(view.discussions) >= 2:
+        # A forum search should still have ordinary, clickable ranked links.
+        if len(view.discussions) >= 2 and len(view.discussions) < len(results) and not re.search(
+                r"\b(reddit|forum|forums|discussion|discussions|quora|stackoverflow)\b", query.text, re.I):
             ids = {id(r) for r in view.discussions}
             results = [r for r in results if id(r) not in ids]
         else:

@@ -98,6 +98,26 @@ const queries = ['dune', 'monaco gp', 'super monaco gp', 'monaco circuit', 'weat
           const marks = await page.locator('[data-result] .badge .subject-icon').evaluateAll(icons =>
             icons.map(icon => [...icon.children].map(dot => dot.classList.contains('is-lit')).join(',')));
           assert.equal(marks.length, 3);
+          for (const width of [1440, 768, 390]) {
+            await page.setViewportSize({ width, height: 900 });
+            const visible = page.locator('.results > [data-result]:visible');
+            const filters = page.locator('.site-options');
+            await filters.getByRole('button', { name: /chat\.deepseek/ }).click();
+            assert.equal(await visible.count(), 1);
+            assert.equal(await visible.locator('.result-title a').getAttribute('href'), 'https://chat.deepseek.com/');
+            await filters.getByRole('button', { name: /All sites/ }).click();
+            assert.equal(await visible.count(), 3);
+            assert.ok(await page.locator('[data-ai-mode=research]').isVisible());
+            assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+          }
+          if (process.env.ARCHER_FIXTURE_PERSONAL) {
+            const shortcut = page.locator('.return-link a');
+            await shortcut.evaluate(a => a.addEventListener('click', e => e.preventDefault(), { once: true }));
+            const logged = page.waitForRequest(r => r.url().endsWith('/api/history/click'), { timeout: 3000 });
+            await shortcut.click();
+            assert.equal((await logged).postDataJSON().url, 'https://platform.deepseek.com/');
+          }
+          await page.setViewportSize({ width: 1280, height: 720 });
           assert.equal(new Set(marks).size, marks.length, 'different subjects sharing D have distinct marks');
         }
         if (q === 'pokemon scarlet nexus mods')

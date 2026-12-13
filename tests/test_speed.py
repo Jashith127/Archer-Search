@@ -262,3 +262,18 @@ def test_search_stream_has_a_link_while_enrichment_is_blocked(client, monkeypatc
             await stream.aclose()
 
     asyncio.run(main())
+
+
+def test_calculator_precedes_provider_and_is_not_repeated(client):
+    from starlette.requests import Request
+    from archer.app import _search_page, app
+
+    async def main():
+        request = Request({"type": "http", "app": app, "headers": []})
+        ai = app.state.ai
+        stream = _search_page(request, "15 * 19", "all", 1, False, "", ai, ai.session(None))
+        first = await anext(stream)
+        assert 'class="calc-value">285<' in first
+        assert "calc-value" not in "".join([chunk async for chunk in stream])
+
+    asyncio.run(main())

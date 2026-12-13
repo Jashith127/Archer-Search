@@ -64,3 +64,17 @@ page, nothing built or shipped the exe, and debug probes and screenshots were le
 - Select existing sport and music cards for the intended entity and preserve explicit alternatives.
 - Preserve local personalization and prioritize the intended website.
 - Provide formatted practical answers and evidence-based comparisons while preserving Archer's visual language.
+
+## Archer search improvements, December 2026
+- [x] Measure and improve time to usable links.
+- [x] Keep homepage, setup, visual settings and F1 cards intact. Polish the search results.
+- [x] Improve relevance and recovery from provider failure.
+- [x] Improve AI evidence and answer usefulness.
+- [x] Keep SearXNG and improve ranking locally, as clarified.
+- [x] Run regression tests and review 1440, 768 and 390 px renders.
+
+Verification on the installed build and the isolated test servers
+
+- Timed five Chromium navigations through local SearXNG, Classic, history and personalization off. In order, Python pathlib rename, Monaco GP, GitHub, green screen key Premiere Pro and a repeat of the first. First visible web link in milliseconds, baseline 1312, 903, 835, 1049, 31. Final 994, 793, 700, 888, 118. Median 903 to 793. Small sample only, including one slower repeat.
+- 629 Python tests passed. Browser fixtures passed for site filtering, navigation, cards and simulated AI answers. Installed build verified on port 4747, all 14 application files match. The Python query returned 24 links, with raised YouTube first and the docs second.
+- Design review, Achromatic ledger, seed 2037776486, existing dark DM Sans palette, no redraw. The site selector maps the first 30 web links onto Archer's dots. Before, low contrast, unused space and mobile mode controls missing. After, the selector uses the desktop margin, domains are readable and mobile users have mode controls. Inspector went from two failures and two warnings to zero at all three widths. Subjective scores, design 8, usability 8, creativity 8, content 8. The mobile site list still needs horizontal scrolling on long lists.

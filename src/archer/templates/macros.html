@@ -162,8 +162,8 @@
       </span>
     </a>
     <h3 class="result-title"><a href="{{ r.url }}">{{ r.title }}</a></h3>
-    {% if r.content or r.date %}
-    <p class="result-snippet">{% if r.date and r.date|ago %}<span class="result-date">{{ r.date|ago }} — </span>{% endif %}{{ r.content|truncate(300, True, "…") }}</p>
+    {% if (r.content and r.content|trim != r.title|trim) or r.date %}
+    <p class="result-snippet">{% if r.date and r.date|ago %}<span class="result-date">{{ r.date|ago }} · </span>{% endif %}{{ r.content|truncate(300, True, "…") }}</p>
     {% endif %}
     {% if show_engines or r.visited or r.personal %}
     <div class="result-meta">

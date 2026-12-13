@@ -10,7 +10,7 @@
 {% block body %}
 <header class="top">
   <div class="wrap top-inner">
-    <a class="brand" href="/" aria-label="Archer home">{{ pixel_mark(32) }}</a>
+    <h1 class="search-heading"><a class="brand" href="/" aria-label="Archer home">{{ pixel_mark(32) }}<span>Archer</span></a><span class="sr-only">Results for {{ q }}</span></h1>
     {{ search_box(q, tab) }}
     <a class="top-settings" href="/app" aria-label="Settings" title="Settings"><svg aria-hidden="true" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></g></svg></a>
   </div>
@@ -29,11 +29,23 @@
   </nav>
 </header>
 
+{% if early %}
+<div class="wrap early-answer">
+  {% with v = {"hero": early, "q": q} %}{% include "heroes/" ~ early.kind ~ ".html" %}{% endwith %}
+</div>
+{% endif %}
 {% if exact_destination %}
-<section class="wrap search-destination" aria-label="Previously opened">
-  <div class="recall"><div class="recall-head"><h2 class="section-title">You found this before</h2></div>
-    <a class="recall-item" href="{{ exact_destination.url|web_url }}"><span class="recall-title">{{ exact_destination.title }}</span>
-      <span class="recall-meta">{{ exact_destination.host }}</span></a>
+{% from "macros.html" import site_badge %}
+<section class="wrap search-destination" aria-label="Previously opened" data-unrelate-q="{{ q }}">
+  <div class="return-link recall-row"{% if early_id %} data-history="{{ early_id }}"{% endif %}>
+    <a class="recall-item" data-recall href="{{ exact_destination.url|web_url }}">
+      {{ site_badge(exact_destination.host, exact_destination.title, True) }}
+      <span class="recall-text"><span class="recall-title">{{ exact_destination.title }}</span>
+        <span class="recall-meta">{{ exact_destination.host }}</span></span>
+      <span class="return-history">Opened {{ exact_destination.n }} times in 30 days</span>
+      <span class="return-open">Open <svg aria-hidden="true"><use href="#i-ext"/></svg></span>
+    </a>
+    <button type="button" class="recall-dismiss" data-unrelate="{{ exact_destination.url }}" aria-label="Stop suggesting this page for this search" title="Stop suggesting this page for this search"><svg aria-hidden="true"><use href="#i-x"/></svg></button>
   </div>
 </section>
 {% endif %}

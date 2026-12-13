@@ -230,7 +230,7 @@ TURN_CHARS = 700  # characters kept from each earlier answer
 # previously-saved answer unrepresentative. Entries saved by an older version
 # are ignored rather than replayed, so new behaviour is never masked by a stale
 # cached answer.
-ANSWER_CACHE_VERSION = 4
+ANSWER_CACHE_VERSION = 5
 
 # D-C. Retrieval and planning are bounded by a wall-clock budget. Answer generation
 # is deliberately NOT inside this budget: once Archer starts writing an answer it
@@ -413,7 +413,7 @@ class AIService:
 
     def snapshot(self, session, view):
         evidence = from_view(view)
-        signature = hashlib.sha256(json.dumps([e.text for e in evidence]).encode()).hexdigest()
+        signature = evidence_signature(evidence)
         sid = hashlib.sha256((session.id + view.q + signature).encode()).hexdigest()
         if sid in self.snapshots and time.monotonic() - self.snapshots[sid].created < 600:
             return self.snapshots[sid]
@@ -487,7 +487,7 @@ class AIService:
         # validation or retrieval path is never replayed as if it were current. A
         # stale cached answer must not be able to hide a code change.
         saved_as = "" if parent_id or selected else json.dumps(
-            [ANSWER_CACHE_VERSION, " ".join(question.lower().split()), depth])
+            [ANSWER_CACHE_VERSION, " ".join(question.lower().split()), depth, evidence_signature(snap.evidence)])
         hit = self.saved.get(saved_as)
         if hit and not regenerate and time.monotonic() - hit.created < SAVED_TTL:
             return self.replay(session, snap, hit, key)
@@ -1010,6 +1010,8 @@ class AIService:
     def model_text(self, evidence, run, chars):
         card = run.ui.get(evidence.id)
         if not card:
+            if evidence.kind == "page":
+                return relevant_passage(evidence.text, run.question, chars)
             return evidence.text[:chars]
         data = card["data"]
         if card["kind"] == "weather":
@@ -1514,20 +1516,52 @@ def query_terms(question):
         "the", "and", "for", "are", "was", "how", "why", "who", "when", "which", "can", "you", "its", "from", "into", "should", "would", "there"}
 
 
+def evidence_signature(evidence):
+    # Identical excerpts can come from different URLs. Never replay the old citations.
+    sources = [(e.title, e.url, e.text, e.published, e.kind) for e in evidence]
+    return hashlib.sha256(json.dumps(sources).encode()).hexdigest()
+
+
+def relevant_passage(text, question, chars):
+    """Spend a limited context window on the strongest contiguous passage, keeping quotes intact."""
+    if len(text) <= chars or chars < 100:
+        return text[:chars]
+    terms = evidence_terms(question)
+    if not terms:
+        return text[:chars]
+    # Half-window overlap catches a procedure split across two adjacent windows.
+    starts = range(0, len(text) - chars, chars // 2)
+
+    def score(start):
+        words = evidence_terms(text[start:start + chars])
+        return len(terms & words)
+    start = max((*starts, len(text) - chars), key=score)
+    if not start:
+        return text[:chars]
+    return "… " + text[start:start + chars - 2]
+
+
+def evidence_terms(text):
+    # Short model numbers, decimal versions and two-letter names matter for retrieval.
+    return query_terms(text) | set(re.findall(r"\b(?:\d+(?:\.\d+)*|[a-z]\d+|ai|go|js|uk|us|tv|f1)\b", text.lower()))
+
+
 def useful_evidence(evidence, question, selected=()):
     """Ranked evidence without snippets that share no word with the question, or repeat another.
 
     Pages, tools and cards always stay. If fewer than three text sources survive, the best of the
     dropped ones come back, so a terse question still gets context.
     """
-    terms, seen, kept, dropped = query_terms(question), set(), [], []
-    for item in ranked_evidence(evidence, question):
+    terms, seen, kept, dropped = evidence_terms(question), set(), [], []
+    # Pin explicit comparisons before the context budget slices the list.
+    ranked = ranked_evidence(evidence, question)
+    for item in sorted(ranked, key=lambda item: item.id not in selected):
         if item.kind in ("excerpt", "discussion") and item.id not in selected:
             key = " ".join(item.text.lower().split())[:160]
             if key in seen:
                 continue
             seen.add(key)
-            if terms and not any(t in (item.title + " " + item.text[:800]).lower() for t in terms):
+            if terms and not terms.intersection(evidence_terms(item.title + " " + item.text[:800])):
                 dropped.append(item)
                 continue
         kept.append(item)
@@ -1563,18 +1597,20 @@ def authority(host: str) -> int:
 
 def ranked_evidence(evidence, question):
     from urllib.parse import urlsplit
-    terms = query_terms(question)
+    terms = evidence_terms(question)
     fresh = bool(FRESH.search(question))
     year = datetime.now().year
     def score(item):
         host = urlsplit(item.url).hostname or ""
-        relevance = sum(term in (item.title + " " + item.text[:800]).lower() for term in terms)
+        title_terms = evidence_terms(item.title)
+        matches = terms & (title_terms | evidence_terms(item.text[:800]))
+        relevance = len(matches) + 0.5 * len(terms & title_terms)
         official = 3 if any(term in host.split(".") for term in terms) else 0
         # Archer's own cards (a product's home-market prices, an entity's facts) lead: a trusted outlet
         # must never push the card out of the sources the model is shown.
         kind = 8 if item.kind == "card" else 4 if item.kind == "page" else 2 if item.kind == "tool" else 0
         # Relevance still leads; a trusted outlet breaks ties with a blog saying the same thing.
-        trust = 1.5 * authority(host)
+        trust = 0.55 * authority(host) if matches else 0
         recent = 0
         if fresh and (m := re.search(r"\b(20\d\d)\b", item.published or "")):
             recent = 1.5 if int(m[1]) >= year - 1 else -1 if int(m[1]) < year - 2 else 0

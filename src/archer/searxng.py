@@ -41,6 +41,7 @@ SUGGEST_TTL = 60
 # SearXNG waits for its slowest engine (up to each engine's own timeout, several seconds for some).
 # Engines that haven't answered by then are left out and listed as unresponsive.
 TIME_LIMIT = 2.5
+INTERACTIVE_LIMIT = 0.80
 # Engines (as SearXNG's `name__category` preference ids) Archer turns off per request. Wikidata
 # only feeds SearXNG's infobox, which Archer doesn't show (it asks Wikidata itself), and it is often
 # the engine that runs into TIME_LIMIT. A !wd bang still reaches it.
@@ -232,20 +233,26 @@ def _to_result(raw: dict) -> Result | None:
     if not host or parts.username or parts.password:
         return None
     crumbs = [p for p in parts.path.split("/") if p][:3]
-    date = raw.get("publishedDate") or ""
+
+    def string(key):
+        value = raw.get(key)
+        return value.strip() if isinstance(value, str) else ""
+
+    engines = raw.get("engines")
+    engines = [name for name in engines if isinstance(name, str)] if isinstance(engines, list) else []
     return Result(
-        title=(raw.get("title") or url).strip(),
+        title=string("title") or url,
         url=url,
         host=host.removeprefix("www."),
         crumbs=crumbs,
-        content=(raw.get("content") or "").strip(),
-        engines=raw.get("engines") or [raw.get("engine", "")],
-        date=date,
+        content=string("content"),
+        engines=engines or [string("engine")],
+        date=string("publishedDate"),
         thumbnail=_http_url(raw.get("thumbnail_src") or raw.get("thumbnail")),
         img_src=_http_url(raw.get("img_src")),
         length=str(raw.get("length") or ""),
-        source=raw.get("source") or raw.get("metadata") or "",
-        resolution=raw.get("resolution") or "",
+        source=string("source") or string("metadata"),
+        resolution=string("resolution"),
     )
 
 
@@ -369,8 +376,12 @@ class Search:
                 return SearchResponse(error="SearXNG is still starting")
         if self._probe_local and _local_down():
             return SearchResponse(error="SearXNG isn't running")
+        # Bound the slowest upstream engine, leaving time to return partial results.
+        # Preserve the longer wait for research and when there is no recovery path.
+        quick = category == "general" and page == 1 and fallback_left and not _research_context.get()
+        limit = INTERACTIVE_LIMIT if quick else TIME_LIMIT
         params = {"q": q, "format": "json", "categories": category, "pageno": page,
-                  "timeout_limit": round(max(0.05, remaining_time(TIME_LIMIT + 0.2) - 0.2), 2),
+                  "timeout_limit": round(max(0.05, remaining_time(limit + 0.2) - 0.2), 2),
                   "disabled_engines": DISABLED_ENGINES}
         if settings.safesearch is not None:
             params["safesearch"] = settings.safesearch
@@ -391,14 +402,20 @@ class Search:
         if not isinstance(data, dict) or not isinstance(data.get("results", []), list):
             return SearchResponse(error="SearXNG returned an unreadable response")
 
+        def items(key, kind):
+            values = data.get(key)
+            return [v for v in values if isinstance(v, kind)] if isinstance(values, list) else []
+
         out = SearchResponse(
             provider="searxng",
             results=[r for r in map(_to_result, data.get("results", [])) if r],
-            answers=data.get("answers", []),
-            infoboxes=data.get("infoboxes", []),
-            suggestions=data.get("suggestions", []),
-            corrections=data.get("corrections", []),
-            unresponsive=[tuple(u) for u in data.get("unresponsive_engines", [])],
+            answers=[a for a in items("answers", dict) if isinstance(a.get("answer"), str)
+                     and isinstance(a.get("url", ""), str)],
+            infoboxes=items("infoboxes", dict),
+            suggestions=items("suggestions", str),
+            corrections=items("corrections", str),
+            unresponsive=[tuple(u) for u in items("unresponsive_engines", list)
+                          if len(u) == 2 and all(isinstance(s, str) for s in u)],
         )
         return out
 

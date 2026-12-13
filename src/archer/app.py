@@ -74,6 +74,10 @@ async def lifespan(app: FastAPI):
 def _warm_templates() -> None:
     """Compile the pages' templates off the request path; the first search otherwise compiles ~30."""
     names = ["search.html", "search_main.html", "home.html", "history.html", "companion.html", "welcome.html"]
+    # Jinja compiles included fragments separately. Warm the entire first results stream.
+    names[2:2] = ["base.html", "search_box.html", "pixel_mark.html", "icons.html", "ui_icons.html",
+                  "brand_icons.html", "macros.html", "search_hero.html", "search_late.html", "ai_panel.html",
+                  "ratelimit_banner.html", "related.html", "pager.html", "history_recall.html"]
     names += [name for name in templates.env.list_templates() if name.startswith("heroes/")]
     for name in names:
         try:
@@ -324,11 +328,18 @@ async def _search_page(request: Request, q: str, tab: str, p: int, full: bool, a
     exact = None
     if tab == "all" and p == 1 and not (full or about) and settings.history and settings.personalize:
         exact = personalizer(request).exact_destination(q)
+    # A return link can be opened before the provider answers. Give it a search ID now.
+    early_id = history_store(request).record_search(q) if exact and not _prefetch(request) else None
+    query = classify(q, settings.home_currency) if q.strip() else None
+    early = None
+    if query and query.kind in {"calc", "unit", "color", "timestamp"} and tab == "all" and p == 1 and not full:
+        early = views.Hero(query.kind, query.data)
     yield templates.get_template("search.html").render(
         {"request": request, "q": " ".join(q.split()) if q.strip() else q, "tab": tab, "ai_view": full, "open_ended": True,
-         "starting": local_starting(), "exact_destination": exact,
+         "starting": local_starting(), "exact_destination": exact, "early": early, "early_id": early_id,
          "capture_clicks": settings.history and p == 1 and not _prefetch(request)})
-    context = await _search_context(request, q, tab, p, full, about, ai, session)
+    context = await _search_context(request, q, tab, p, full, about, ai, session, query, early_id)
+    context["early"] = early
     view: views.View = context["v"]
     if exact and context["personal"]:
         context["personal"].recall = [page for page in context["personal"].recall if page["url"] != exact["url"]]
@@ -410,14 +421,14 @@ def _record(request: Request, view: views.View, q: str, tab: str, full: bool, ch
     return history_id
 
 
-async def _search_context(request: Request, q: str, tab: str, p: int, full: bool, about: str, ai: AIService, session) -> dict:
+async def _search_context(request: Request, q: str, tab: str, p: int, full: bool, about: str, ai: AIService, session, query=None, early_id=None) -> dict:
     store: History = history_store(request)
     chosen = about
     if not about and settings.personalize and tab == "all" and p == 1 and q.strip():
         # A meaning picked from "Other meanings" before is what this name means to you.
         about = store.meaning(q)
     # AI Mode's page is built around the panel and its evidence, so it waits for the panel.
-    view = (await views.build(request.app.state.searx, request.app.state.ext, q, tab, p, about, defer=not full)
+    view = (await views.build(request.app.state.searx, request.app.state.ext, q, tab, p, about, defer=not full, query=query)
             if q.strip() else views.View("", "all", 1, classify("")))
     view.remembered = about if about and not chosen else ""
     try:
@@ -426,7 +437,9 @@ async def _search_context(request: Request, q: str, tab: str, p: int, full: bool
         if view.pending:
             view.pending.cancel()
         raise
-    history_id = _record(request, view, q, tab, full, chosen)
+    history_id = early_id or _record(request, view, q, tab, full, chosen)
+    if early_id and settings.history and view.hero:
+        store.finish_search_card(early_id, about, _hero_history_label(view))
     # A deferred panel's AI card comes with the panel (search_late.html): the card reads the panel.
     snapshot = None if view.pending else _snapshot(ai, session, view)
     provider = view.response.provider if view.response else settings.search_provider

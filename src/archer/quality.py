@@ -14,7 +14,7 @@ import unicodedata
 from collections import Counter
 from functools import lru_cache
 from datetime import datetime, timezone
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 # Scale: the provider's rank is worth 0.6/(1+0.25·i), so neighbouring places differ by 0.12, 0.08, 0.06, …
 # SearXNG already orders by how many engines agreed, so agreement is only a nudge (it would double count).
@@ -45,8 +45,11 @@ def canonical(url: str) -> str:
     """A page's identity with the noise removed: host without www/amp, path without a trailing slash or amp suffix."""
     p = urlsplit(url)
     host = _AMP.sub("", p.netloc.lower()).removeprefix("www.")
-    path = _AMP.sub("", p.path.rstrip("/").lower())
-    return f"{host}{path}"
+    path = _AMP.sub("", p.path.rstrip("/"))
+    # Keep identity-bearing parameters (video IDs, product variants, search terms).
+    params = [(k, v) for k, v in parse_qsl(p.query, keep_blank_values=True)
+              if not k.lower().startswith("utm_") and k.lower() not in {"utm", "gclid", "fbclid", "msclkid"}]
+    return f"{host}{path}" + ("?" + urlencode(params) if params else "")
 
 
 @lru_cache(maxsize=16384)
@@ -89,8 +92,16 @@ def destination_evidence(q: str, result) -> float:
             subdomain = result.host.partition("." + label + ".")[0] if "." + label + "." in result.host else ""
             if not wanted or not (path or subdomain):
                 return 0.0
+            # An issue tracker is a poor default reference for an API lookup.
+            if subdomain in {"bugs", "issues", "tracker"} and not (
+                    wanted & {"bug", "bugs", "issue", "issues", "error", "tracker", "regression"}
+                    or any(token.isdigit() for token in wanted)):
+                return 0.0
             addressed = set(_name_words(f"{subdomain} {path}"))
             titled = set(_name_words(result.title))
+            if subdomain in {"docs", "developer", "learn"} and wanted & addressed and (
+                    wanted <= addressed | titled | set(_name_words(result.content[:500]))):
+                return 0.46
             if wanted <= addressed | titled:
                 return 0.34 + 0.1 * len(wanted & addressed) / len(wanted)
             return 0.0
