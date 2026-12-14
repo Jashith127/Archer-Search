@@ -141,6 +141,39 @@
       {% call action_row("Check DuckDuckGo", "Runs one search to make sure DuckDuckGo is answering this computer.", "search_provider=duckduckgo", true) %}<button type="button" class="c-button c-test" data-test="duckduckgo">Test</button>{% endcall %}
     </div>
     {% endcall %}
+    {% call sec("SearXNG", "The search engine Archer runs for itself: it asks many engines at once and merges what they return.") %}
+    <div class="sx" data-sx>
+      <div class="sx-now">
+        <i class="sx-pulse" aria-hidden="true"></i>
+        <div><p class="sx-state" data-sx-state role="status">Checking</p><p class="sx-detail" data-sx-detail></p></div>
+      </div>
+      <div class="sx-trace" data-sx-trace role="img" aria-label="Health checks, newest on the right"></div>
+      <dl class="sx-facts">
+        <div><dt>Answered in</dt><dd data-sx-latency>&ndash;</dd></div>
+        <div><dt>Up for</dt><dd data-sx-uptime>&ndash;</dd></div>
+        <div><dt>Release</dt><dd data-sx-release>&ndash;</dd></div>
+        <div><dt>Address</dt><dd data-sx-url>&ndash;</dd></div>
+      </dl>
+      <div class="sx-actions">
+        <button type="button" class="c-button" data-sx-act="start">Start</button>
+        <button type="button" class="c-button" data-sx-act="stop">Stop</button>
+        <button type="button" class="c-button" data-sx-act="restart">Restart</button>
+        <button type="button" class="c-button" data-sx-act="test">Run a test search</button>
+        <button type="button" class="c-button" data-sx-act="install" hidden>Install</button>
+      </div>
+      <p class="sx-note" data-sx-note role="status"></p>
+      <ul class="sx-resting" data-sx-resting hidden></ul>
+      <details class="sx-how"><summary>How it works here</summary>
+        <p>SearXNG is open-source software that searches other engines for you and merges their results, without an account or key. "On this PC" means Archer keeps its own copy in <code>%LOCALAPPDATA%\Archer\searxng</code>, pinned to a release Archer has tested, and runs it as a background process that only this computer can reach. It starts with Archer and stops with it.</p>
+        <p>An engine that pushes back (too many requests, a CAPTCHA) rests for a few minutes while the others keep answering. If SearXNG itself can't answer, Archer uses DuckDuckGo when the fallback below is on.</p>
+      </details>
+    </div>
+    <div class="c-list">
+      {% for name in ("searxng_runtime", "searxng_autostart") %}{{ named(name, intro, items, "-search") }}{% endfor %}
+    </div>
+    <details class="sx-how" data-sx-engines><summary>Engines</summary><p>Switch off any you don't want asked. Takes effect on the next search.</p><div data-sx-engine-list></div></details>
+    <details class="sx-how" data-sx-logs><summary>Recent log</summary><p>Held in memory only, with searches removed.</p><pre data-sx-log></pre></details>
+    {% endcall %}
     {% call sec("Results", "Fallback, filtering and the language results are in.") %}
     <div class="c-list">
       {% for name in ("search_fallback", "safesearch", "search_language") %}{{ named(name, intro, items, "-search") }}{% endfor %}

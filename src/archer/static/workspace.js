@@ -143,6 +143,61 @@
   };
   for (const canvas of many('[data-matrix="edge"]')) edgeField(canvas);
 
+  // The results page's own scrollbar. The system one is hidden (its light track sat beside the dark
+  // frame); this thin thumb lives in the frame's right gutter, beside the sheet, shows while the page
+  // moves or the pointer is near it, and can be dragged or clicked like the real one.
+  const pageScroll = () => {
+    const rail = document.createElement("div"), thumb = document.createElement("div");
+    rail.className = "page-scroll";
+    rail.setAttribute("aria-hidden", "true");
+    thumb.className = "page-scroll-thumb";
+    rail.append(thumb);
+    document.body.append(rail);
+    const root = document.documentElement;
+    let size = 0, span = 0, max = 0, raf = 0, idle = 0, drag = null;
+    const place = () => {
+      raf = 0;
+      max = root.scrollHeight - innerHeight;
+      const track = rail.clientHeight;
+      rail.hidden = max < 2 || !track;
+      if (rail.hidden) return;
+      size = Math.max(36, Math.round(track * innerHeight / root.scrollHeight));
+      span = track - size;
+      thumb.style.height = `${size}px`;
+      thumb.style.transform = `translate3d(0, ${Math.round(span * Math.min(1, Math.max(0, scrollY / max)))}px, 0)`;
+    };
+    const queue = () => { if (!raf) raf = requestAnimationFrame(place); };
+    const wake = () => {
+      rail.classList.add("is-moving");
+      clearTimeout(idle);
+      idle = setTimeout(() => { if (!drag) rail.classList.remove("is-moving"); }, 900);
+    };
+    addEventListener("scroll", () => { queue(); wake(); }, { passive: true });
+    addEventListener("resize", queue);
+    new ResizeObserver(queue).observe(document.body);
+    thumb.addEventListener("pointerdown", event => {
+      event.preventDefault();
+      thumb.setPointerCapture(event.pointerId);
+      drag = { y: event.clientY, from: scrollY };
+      rail.classList.add("is-dragging", "is-moving");
+    });
+    thumb.addEventListener("pointermove", event => {
+      if (!drag || !span) return;
+      scrollTo(0, drag.from + (event.clientY - drag.y) * (max / span));
+    });
+    const drop = () => { drag = null; rail.classList.remove("is-dragging"); wake(); };
+    thumb.addEventListener("pointerup", drop);
+    thumb.addEventListener("pointercancel", drop);
+    // A click on the rail pages toward it, as the system scrollbar does.
+    rail.addEventListener("pointerdown", event => {
+      if (event.target !== rail) return;
+      const at = thumb.getBoundingClientRect();
+      scrollBy({ top: (event.clientY < at.top ? -1 : 1) * innerHeight * .9, behavior: "smooth" });
+    });
+    place();
+  };
+  if (document.body.classList.contains("serp")) pageScroll();
+
   for (const canvas of many("[data-matrix]")) {
     if (canvas.dataset.matrix === "edge") continue;
     const energy = 0;

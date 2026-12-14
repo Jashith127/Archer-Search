@@ -535,6 +535,7 @@ def _healthy(port_: int) -> bool:
 
 _lock = threading.Lock()
 _proc = None
+_started = 0.0
 _log: collections.deque[str] = collections.deque(maxlen=300)
 
 
@@ -580,7 +581,7 @@ def log_lines() -> list[str]:
 
 def start(wait: float = 60) -> bool:
     """Start the current release and wait until it answers /healthz. True if it's serving."""
-    global _proc
+    global _proc, _started
     with _lock:
         if running():
             return True
@@ -614,6 +615,7 @@ def start(wait: float = 60) -> bool:
                     _proc = None
                     return False
                 if _healthy(port_) and _proc.poll() is None:
+                    _started = time.monotonic()
                     return True
                 time.sleep(0.1)
             _log.append(f"SearXNG didn't answer within {wait:.0f} s.")
@@ -630,6 +632,16 @@ def stop() -> None:
         if _proc is not None:
             _proc.kill_tree()
             _proc = None
+
+
+def uptime() -> int | None:
+    """Seconds the running server has been up."""
+    return round(time.monotonic() - _started) if running() and _started else None
+
+
+def crashed() -> bool:
+    """It ran and exited on its own: stop() clears the process, so one left behind died."""
+    return _proc is not None and _proc.poll() is not None
 
 
 def status() -> dict:

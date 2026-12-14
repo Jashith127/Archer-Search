@@ -17,6 +17,38 @@ for (const late of document.querySelectorAll("[data-late]")) {
 }
 document.querySelectorAll("[data-late-slot]").forEach(slot => slot.remove());  // nothing came for these
 
+// What Archer adds about a search (its AI offer and Balanced answer, pages found before) is not a search
+// result, so on a wide window it leaves the results column for a rail on the right edge. Narrower, or in
+// AI Mode (a page of its own), each goes back to its place.
+{
+  const main = document.querySelector("body.serp.tab-all main.page");
+  const asides = main ? ["#ai-search", "body > .search-destination", ".results > .recall"]
+    .map(selector => document.querySelector(selector)).filter(Boolean) : [];
+  if (asides.length) {
+    const rail = document.createElement("aside"), stack = document.createElement("div");
+    rail.className = "side-rail";
+    rail.setAttribute("aria-label", "From Archer");
+    rail.append(stack);
+    const homes = asides.map(node => {
+      const home = document.createComment("rail");
+      node.before(home);
+      return home;
+    });
+    const wide = matchMedia("(min-width: 1240px)");
+    let docked = false;
+    const place = () => {
+      const dock = wide.matches && !document.body.classList.contains("ai-fullview");
+      if (dock === docked) return;
+      docked = dock;
+      if (dock) { stack.append(...asides); main.append(rail); }
+      else { asides.forEach((node, i) => homes[i].after(node)); rail.remove(); }
+    };
+    wide.addEventListener("change", place);
+    new MutationObserver(place).observe(document.body, { attributes: true, attributeFilter: ["class"] });
+    place();
+  }
+}
+
 // Cast and filmography grids are long, so they follow the first three web results.
 const webResults = document.querySelectorAll(".results > .result");
 if (webResults.length) {
@@ -211,12 +243,12 @@ document.addEventListener("DOMContentLoaded", () => {
     prompt.hidden = !show;
     if (!show) return;
     const research = turns().some(n => n.dataset.depth === "research");
-    find("[data-ai-prompt-text]").textContent = busy && research ? "Archer is still researching this question."
+    prompt.querySelector("[data-ai-prompt-text]").textContent = busy && research ? "Archer is still researching this question."
       : resumable ? (research ? "Your AI Mode conversation is still here." : "Your AI answer is still here.")
       : "Archer can answer this from these results.";
-    find("[data-ai-ask]").textContent = resumable && !research ? "Show answer" : "Quick answer";
-    find("[data-ai-ask]").hidden = resumable && research;
-    find("[data-ai-research]").firstChild.textContent = resumable && research ? "Return to AI Mode " : "AI Mode ";
+    prompt.querySelector("[data-ai-ask] .mode-label").textContent = resumable && !research ? "Show answer" : "Quick answer";
+    prompt.querySelector("[data-ai-ask]").hidden = resumable && research;
+    prompt.querySelector("[data-ai-research] .mode-label").textContent = resumable && research ? "Return to AI Mode" : "AI Mode";
   };
 
   // ------------------------------------------------------------ settings and consent
@@ -668,6 +700,14 @@ document.addEventListener("DOMContentLoaded", () => {
     } catch { button.title = "Copy isn't available here"; }
   };
 
+  // The header's matrix and the answer card's loaders are one wave: every one of them is timed from the
+  // document's clock, whenever each happened to start.
+  const WAVE = ["head-scan", "card-beat", "card-light"];
+  const syncLoading = () => {
+    // The card's wave is placed by where the card stands on screen, so it crosses with the header's.
+    workspace.style.setProperty("--at", workspace.getBoundingClientRect().left + "px");
+    for (const animation of document.getAnimations()) if (WAVE.includes(animation.animationName)) animation.startTime = 0;
+  };
   const setBusy = value => {
     busy = value;
     root.setAttribute("aria-busy", String(value));
@@ -676,6 +716,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (header && !isFull()) header.classList.toggle("is-busy", value);
     if (!value) header?.classList.remove("is-busy");
     followup.classList.toggle("is-busy", value);
+    if (value) syncLoading();
     sendButton.setAttribute("aria-label", value ? "Stop answering" : "Send follow-up");
     syncComposer();
   };
@@ -831,11 +872,11 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   // ------------------------------------------------------------ wiring
-  find("[data-ai-ask]").addEventListener("click", () => {
+  prompt.querySelector("[data-ai-ask]").addEventListener("click", () => {
     if (answered() && turns().every(n => n.dataset.depth !== "research")) { workspace.hidden = false; mode("balanced"); updatePrompt(); }
     else start("compact");
   });
-  find("[data-ai-research]").addEventListener("click", () => {
+  prompt.querySelector("[data-ai-research]").addEventListener("click", () => {
     if (turns().some(n => n.dataset.depth === "research")) enterFullView();
     else start("research");
   });
@@ -1504,7 +1545,7 @@ if (topBar) {
     if (down) intent(down * 120);
     else if (up) intent(-120);
   });
-  addEventListener("pointerdown", (e) => { dragging = e.clientX >= document.documentElement.clientWidth; });
+  addEventListener("pointerdown", (e) => { dragging = e.clientX >= document.documentElement.clientWidth || !!e.target.closest?.(".page-scroll"); });
   addEventListener("pointerup", () => { dragging = false; });
   addEventListener("scroll", () => {
     const y = Math.max(scrollY, 0), dy = y - last;

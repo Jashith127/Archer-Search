@@ -52,6 +52,10 @@ class Settings(BaseSettings):
     searxng_runtime: Literal["external", "native", "docker"] = "external"
     # Local SearXNG. Archer calls it server-side for results and suggestions...
     searxng_url: str = "http://127.0.0.1:8888"
+    # Start the SearXNG Archer manages when Archer starts.
+    searxng_autostart: bool = True
+    # Engines left out of every search, as SearXNG's "name__category" pairs, comma-separated.
+    searxng_engines_off: str = Field("", max_length=4000, pattern=r"^[^\r\n]*$")
     # ...and sends !bang searches to its page.
     results_url: str = "http://localhost:8888/search?q={q}"
     # A Docker container to `docker start` when Archer launches, so SearXNG is up before the first search.

@@ -959,7 +959,136 @@ document.addEventListener("DOMContentLoaded", () => {
   renderState();
   applyWhen();
   renderLive();
-  if (isSetup) setupWizard(); else appNavigation();
+  if (isSetup) setupWizard(); else { appNavigation(); searxngMonitor(); }
+
+  // ------------------------------------------------------------ SearXNG monitor
+  // A heartbeat every few seconds while the Search pane is on screen: one cell per health check, the
+  // newest on the right, with the instance's state in words and the buttons that change it.
+  function searxngMonitor() {
+    const box = $("[data-sx]");
+    if (!box) return;
+    const pane = box.closest("[data-pane]");
+    const part = name => $(`[data-sx-${name}]`, box);
+    const WORDS = {
+      running: ["Running", "Healthy and answering."],
+      resting: ["Running, with engines resting", "Some engines pushed back and are paused for a while."],
+      starting: ["Starting", "This takes a few seconds."],
+      restarting: ["Restarting", "This takes a few seconds."],
+      stopping: ["Stopping", ""],
+      stopped: ["Stopped", "Press Start. Until then searches use the fallback."],
+      crashed: ["Stopped unexpectedly", "See the recent log below, then press Start."],
+      unresponsive: ["Not responding", "The process is running but not answering. Restart it."],
+      blocked: ["Port in use", "Another program holds SearXNG's port. Start moves it to a free one."],
+      unreachable: ["Unreachable", "Nothing answers at this address."],
+      not_installed: ["Not installed", "Install downloads and sets it up. It takes a few minutes."]
+    };
+    const TONE = { running: "ok", resting: "warn", starting: "warn", restarting: "warn", stopping: "warn", unresponsive: "bad",
+                   crashed: "bad", blocked: "bad", unreachable: "bad", not_installed: "idle", stopped: "idle" };
+    const BEATS = 48;
+    const beats = [];
+    let timer = 0, working = false, last = "";
+    const span = seconds => seconds == null ? "–" : seconds < 60 ? seconds + " s" : seconds < 3600 ? Math.floor(seconds / 60) + " min"
+      : Math.floor(seconds / 3600) + " h " + Math.floor(seconds % 3600 / 60) + " min";
+    const drawTrace = () => {
+      const cells = [];
+      for (let i = beats.length; i < BEATS; i++) cells.push(el("i"));
+      for (const beat of beats) cells.push(el("i", { className: "is-" + beat.tone, title: beat.title }));
+      part("trace").replaceChildren(...cells);
+    };
+    const draw = data => {
+      const [word, detail] = WORDS[data.state] || [data.state, ""];
+      const installing = data.install.running;
+      box.dataset.tone = installing ? "warn" : TONE[data.state] || "idle";
+      part("state").textContent = installing ? "Installing" : word;
+      part("detail").textContent = installing ? data.install.line
+        : data.install.error || detail + (data.selected ? "" : " Your search provider is something else, so Archer isn't using it now.");
+      part("latency").textContent = data.latency == null ? "–" : data.latency + " ms";
+      part("uptime").textContent = span(data.uptime);
+      part("release").textContent = data.release ? data.release.slice(0, 7) + (data.update ? " · newer tested release available" : "") : "–";
+      part("url").textContent = data.url.replace("http://", "");
+      const running = ["running", "resting", "unresponsive"].includes(data.state);
+      const moving = installing || ["starting", "stopping", "restarting"].includes(data.state);
+      for (const button of $$("[data-sx-act]", box)) {
+        const act = button.dataset.sxAct;
+        if (act === "install") {
+          button.hidden = !(data.runtime === "native" && (!data.installed || data.update));
+          button.textContent = data.installed ? "Update" : "Install";
+        } else if (act !== "test") button.hidden = !data.controls;
+        button.disabled = working || moving || (act === "start" && running) || (act === "stop" && !running)
+          || (act === "restart" && !running) || (act === "test" && !running && data.runtime === "native");
+      }
+      const list = part("resting");
+      list.hidden = !data.resting.length;
+      list.replaceChildren(...data.resting.map(r => el("li", {},
+        el("b", { textContent: r.engine }), el("span", { textContent: r.reason + (r.seconds ? " · back in " + span(r.seconds) : "") }))));
+      beats.push({ tone: TONE[data.state] || "idle", title: new Date().toLocaleTimeString() + " · " + word + (data.latency == null ? "" : " · " + data.latency + " ms") });
+      if (beats.length > BEATS) beats.shift();
+      drawTrace();
+      // Engines and log are read again when the state changes, not on every beat.
+      if (data.state !== last) { last = data.state; loadEngines(); loadLog(); }
+    };
+    const read = async path => (await fetch(path, { credentials: "same-origin", cache: "no-store" })).json();
+    const beat = async () => {
+      clearTimeout(timer);
+      if (document.hidden || pane.hidden) return;
+      try { draw(await read("/api/app/searxng")); }
+      catch {
+        box.dataset.tone = "bad";
+        part("state").textContent = "Archer isn't answering";
+        part("detail").textContent = "";
+      }
+      timer = setTimeout(beat, 3000);
+    };
+    const loadEngines = async () => {
+      if (!$("[data-sx-engines]").open) return;
+      const data = await read("/api/app/searxng/engines").catch(() => null);
+      const holder = $("[data-sx-engine-list]");
+      if (!data || !data.groups.length) { holder.replaceChildren(el("p", { textContent: "Start SearXNG to list its engines." })); return; }
+      holder.replaceChildren(...data.groups.map(group => el("fieldset", {},
+        el("legend", { textContent: { general: "Web", images: "Images", videos: "Videos", news: "News" }[group.category] }),
+        ...group.engines.map(engine => {
+          const input = el("input", { type: "checkbox", checked: engine.on, value: engine.token });
+          return el("label", { className: engine.resting ? "is-resting" : "", title: engine.resting ? "Resting" : "" }, input, el("span", { textContent: engine.name }));
+        }))));
+    };
+    const loadLog = async () => {
+      if (!$("[data-sx-logs]").open) return;
+      const data = await read("/api/app/searxng/log").catch(() => null);
+      $("[data-sx-log]").textContent = data?.lines.length ? data.lines.join("\n") : "Nothing yet.";
+    };
+    const engines = $("[data-sx-engines]");
+    engines.addEventListener("toggle", loadEngines);
+    $("[data-sx-logs]").addEventListener("toggle", loadLog);
+    // Switches save at once. Engines switched off that aren't listed now (SearXNG changed) are kept.
+    engines.addEventListener("change", async () => {
+      const boxes = $$("input[type=checkbox]", engines);
+      const shown = new Set(boxes.map(b => b.value));
+      const off = (fieldState("searxng_engines_off").value || "").split(",").filter(t => t && !shown.has(t))
+        .concat(boxes.filter(b => !b.checked).map(b => b.value));
+      const { status, body } = await post("/api/settings", { values: { searxng_engines_off: off.join(",") } });
+      if (status === 200) fieldState("searxng_engines_off").value = off.join(",");
+      else part("note").textContent = body.errors?.searxng_engines_off || "Archer couldn't save that.";
+    });
+    for (const button of $$("[data-sx-act]", box)) {
+      button.addEventListener("click", async () => {
+        const act = button.dataset.sxAct;
+        working = true;
+        for (const other of $$("[data-sx-act]", box)) other.disabled = true;
+        part("note").textContent = act === "test" ? "Searching" : "";
+        try {
+          const { status, body } = await post("/api/app/searxng", { action: act });
+          part("note").textContent = status === 200 ? body.message || "" : body.detail || "That didn't work.";
+        } catch { part("note").textContent = "Archer isn't answering."; }
+        working = false;
+        last = "";
+        beat();
+      });
+    }
+    drawTrace();
+    addEventListener("hashchange", beat);
+    document.addEventListener("visibilitychange", beat);
+    beat();
+  }
 
   // ------------------------------------------------------------- app: panes
   function appNavigation() {

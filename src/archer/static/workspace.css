@@ -2,7 +2,7 @@
 :is(body.serp,body.companion) {
   --frame:#0b0c0c; --sheet:#121313; --paper:#191a1a; --over:#222424;
   --ink:#f1f3f2; --soft:#b9bfbc; --quiet:#999f9d; --signal:#94dfc5;
-  --edge:#262828; --seam:#303232; --pad:clamp(24px,3.2vw,56px);
+  --edge:#262828; --seam:#303232; --pad:clamp(24px,2vw,36px);
   --text:var(--ink); --text-2:var(--soft); --text-3:var(--quiet); --mark:var(--signal);
   --surface:var(--paper); --surface-2:var(--over); --surface-3:#303333;
   --bg:var(--frame); --border-soft:var(--edge); --border:var(--seam);
@@ -16,7 +16,9 @@
   content:""; position:absolute; inset:var(--head) 8px 8px; border:1px solid var(--edge);
   background:var(--sheet); border-radius:15px; pointer-events:none;
 }
-.serp:not(.ai-fullview) > :is(.wrap,.page), .serp .top > .wrap { position:relative; max-width:1410px; padding-inline:var(--pad); }
+/* The page is anchored to the left edge, a --pad in from the frame, not centred: on a wide screen the spare
+   room sits to the right of the results. */
+.serp:not(.ai-fullview) > :is(.wrap,.page), .serp .top > .wrap { position:relative; max-width:none; margin-inline:0; padding-inline:var(--pad); }
 .serp .top, .serp .top.is-collapsed { position:sticky; top:0; z-index:20; transform:none; background:var(--frame); border:0; backdrop-filter:none; -webkit-backdrop-filter:none; transition:none; }
 /* Glass: the header is a tinted pane the sheet and results blur through as they scroll under it. At rest it
    sits on the frame, so it looks solid; once the page moves it takes a hairline edge and a soft shadow so the
@@ -86,6 +88,31 @@ body.has-rl .serp .top, body.has-rl .serp .top.is-collapsed { top:var(--rl-h,34p
   background:linear-gradient(90deg, transparent, var(--shine) 22%, color-mix(in srgb, var(--shine) 55%, #fff) 50%, var(--shine) 78%, transparent);
   box-shadow:0 0 10px color-mix(in srgb, var(--shine) 70%, transparent), 0 6px 20px -2px color-mix(in srgb, var(--shine) 50%, transparent);
 }
+
+/* The Balanced card is the only box. Nothing inside it gets a box of its own: parts are told apart by
+   space and a hairline, so the label, notes and follow-up line sit straight on the card. */
+.serp:not(.ai-fullview) #ai-search .hero-badge { gap:8px; padding:0; border:0; border-radius:0; background:none; }
+.serp:not(.ai-fullview) #ai-search .hero-badge-icon { width:16px; height:16px; border-radius:0; background:none; color:var(--signal); }
+.serp:not(.ai-fullview) #ai-search .hero-badge-icon :is(svg,.pxmark) { width:16px; height:16px; }
+/* The mark is its lit cells alone: the unlit ones read as one more little box. */
+.serp:not(.ai-fullview) #ai-search .hero-badge .px-off, .ai-prompt-head .px-off { display:none; }
+.serp:not(.ai-fullview) #ai-search .ai-block:is(.ai-block--summary,.ai-block--limitation) { padding-left:0; border-left:0; }
+.serp:not(.ai-fullview) #ai-search :is(.ai-block--limitation,.ai-block--inference,.ai-block--callout,.ai-block--verdict,.ai-tool-card:not(.ai-tool-card--media),.ai-pc,.ai-keyfact,.ai-fact) {
+  padding:12px 0 0; border:0; border-top:1px solid var(--edge); border-radius:0; background:none;
+}
+.serp:not(.ai-fullview) #ai-search .ai-verdict-mark { width:auto; height:auto; border-radius:0; background:none; }
+.serp:not(.ai-fullview) #ai-search :is(.ai-pc-grid,.ai-keyfacts,.ai-facts) { column-gap:16px; }
+.serp:not(.ai-fullview) #ai-search .ai-table-scroll { border:0; border-radius:0; }
+.serp:not(.ai-fullview) #ai-search .ai-table-scroll :is(th,td) { padding-left:0; }
+.serp:not(.ai-fullview) #ai-search .ai-table-scroll thead th { background:none; }
+.serp:not(.ai-fullview) #ai-search .ai-product { border:0; background:none; }
+.serp:not(.ai-fullview) #ai-search .ai-product-body { padding:8px 0 0; }
+.serp:not(.ai-fullview) #ai-search .ai-citation-chip { padding:0; border:0; border-radius:0; background:none; color:var(--quiet); }
+.serp:not(.ai-fullview) #ai-search .ai-citation-chip:hover { color:var(--ink); text-decoration:underline; text-underline-offset:3px; }
+.serp:not(.ai-fullview) #ai-search .ai-error { padding:0; border:0; border-radius:0; background:none; }
+.serp:not(.ai-fullview) #ai-search .ai-mini-composer { padding:8px 0; border:0; border-block:1px solid var(--edge); border-radius:0; background:none; }
+.serp:not(.ai-fullview) #ai-search .ai-mini-composer:focus-within { border-color:color-mix(in srgb, var(--signal) 55%, var(--edge)); }
+.serp:not(.ai-fullview) #ai-search .ai-mini-send:disabled { background:none; }
 
 /* Answer mode, inside the bar: one trigger naming the mode the next search uses, and a menu of three.
    Each mode has its own 7 x 7 glyph. */
@@ -176,7 +203,7 @@ body.has-rl .serp .top, body.has-rl .serp .top.is-collapsed { top:var(--rl-h,34p
    filmography rows) share the results' 820px edge instead of spanning the page, so a card is drawn at one
    width everywhere and never stretches into empty space. --col is that width, for the cards' own grids. */
 .serp { --col:820px; }
-.serp main.page:has(> .layout--single) > :not(.layout) { max-width:var(--col); }
+.serp:not(.ai-fullview) main.page:has(> .layout--single) > :not(.layout) { max-width:var(--col); }
 .serp .result { padding:18px 0; border-color:var(--edge); scroll-margin:120px; }
 .serp .result:first-child { padding-top:4px; }
 .serp .result-main { padding-left:42px; }
@@ -294,7 +321,50 @@ body.has-rl .serp .top, body.has-rl .serp .top.is-collapsed { top:var(--rl-h,34p
 
 /* Reading view. The composer moves down with the first answer. */
 .serp .ai-workspace { border-radius:16px; }
-.serp .ai-prompt { padding:14px 16px; border-radius:14px; background:var(--paper); border:0; }
+/* The AI offer wears the mode menu's clothes: the same panel, rows and glyphs, so choosing here and
+   choosing in the bar read as one control. */
+.serp .ai-prompt, .side-rail :is(.recall,.search-destination .return-link) {
+  border:1px solid #393d3c; border-radius:11px; background:var(--over);
+}
+.serp .ai-prompt { display:flex; flex-direction:column; align-items:stretch; gap:0; max-width:420px; padding:5px; }
+.serp .ai-prompt[hidden] { display:none; }
+.ai-prompt-head { display:flex; align-items:flex-start; gap:10px; margin:0; padding:8px 9px 9px; color:var(--ink); font:550 13.5px/1.35 var(--font); letter-spacing:-.01em; }
+.ai-prompt-head .ai-prompt-mark { flex:none; width:16px; height:16px; margin-top:1px; color:var(--signal); }
+.ai-offer { display:grid; grid-template-columns:16px minmax(0,1fr); place-items:center start; gap:10px; width:100%; padding:8px 9px; border:0; border-radius:7px; background:none; color:var(--soft); text-align:left; cursor:pointer; }
+.ai-offer[hidden] { display:none; }
+.ai-offer:is(:hover,:focus-visible) { background:#2d302f; color:var(--ink); }
+.ai-offer .mode-mark { color:var(--quiet); }
+.ai-offer:is(:hover,:focus-visible) .mode-mark { color:var(--signal); }
+@media(prefers-reduced-motion:no-preference) { .ai-offer:is(:hover,:focus-visible) .mode-mark rect { animation:px-write .24s steps(3,end) calc(var(--i) * 12ms) both; } }
+.ai-prompt-foot { margin:3px 0 0; padding:7px 9px 4px; border-top:1px solid #343837; color:var(--quiet); font-size:11.5px; }
+/* The rail: on the sheet's right edge, as far in as the results are from the left, and it stays in view. */
+.serp main.page > .side-rail { position:absolute; top:22px; bottom:0; right:var(--pad); width:300px; max-width:none; pointer-events:none; }
+.serp main.page:has(> .side-rail) { min-height:calc(100dvh - var(--head) - 16px); }
+/* With an answer (or its settings) open the rail takes the room beside the results, up to a reading width. */
+.serp main.page > .side-rail:has(.ai-workspace:not([hidden]), .ai-settings:not([hidden])) { width:min(640px, calc(100% - var(--col) - 2 * var(--pad) - 32px)); }
+.side-rail > div { position:sticky; top:calc(var(--head) + 10px); max-height:calc(100dvh - var(--head) - 24px); overflow-y:auto; scrollbar-width:thin; scrollbar-color:#3a3d3c transparent; display:flex; flex-direction:column; gap:10px; pointer-events:auto; }
+.side-rail > div > * { flex:none; }
+.side-rail .ai-search { max-width:none; margin:0; }
+.side-rail .ai-search:not(:has(> div:not([hidden]))) { display:none; }
+.side-rail .ai-prompt { max-width:none; }
+.side-rail .search-destination { max-width:none; margin:0; padding:0; }
+.serp .side-rail .recall { margin:0; padding:5px; }
+.side-rail .recall-head { margin:0; padding:8px 9px 6px; }
+.side-rail .recall-head .section-title { font-size:13.5px; color:var(--ink); }
+.side-rail .recall-item { margin:0; gap:10px; padding:8px 9px; border-radius:7px; }
+.serp .side-rail .recall-item:hover { background:#2d302f; }
+.side-rail .recall-meta { flex-wrap:wrap; white-space:normal; }
+.side-rail .recall-meta > .recall-from { flex-basis:100%; white-space:nowrap; margin:0; }
+.side-rail .recall-from::before { display:none; }
+.side-rail .pxmeter, .side-rail .return-open { display:none; }
+/* The remove button sits over the row's corner, so the text keeps the rail's whole width. */
+.side-rail .recall-row { position:relative; gap:0; }
+.side-rail .recall-dismiss { position:absolute; top:4px; right:4px; background:var(--over); }
+.serp .side-rail .return-link { display:block; position:relative; padding:5px; }
+.side-rail .return-link .recall-item { flex-wrap:wrap; }
+.side-rail .return-link .recall-text { flex:1 1 0; }
+.side-rail .return-link .recall-title { font-size:14px; }
+.side-rail .return-history { flex-basis:100%; }
 body:not(.ai-fullview) .ai-search.is-small .ai-followups { display:none; }
 .serp .ai-turn .ai-question { letter-spacing:-.02em; }
 @media(max-width:1160px) {
@@ -742,10 +812,10 @@ body.has-rl.ai-fullview .ai-settings { top:calc(58px + var(--rl-h,34px)); }
   .ai-search[aria-busy=true] .ai-bar-title::before, .ai-turn[aria-busy=true] .ai-trace i:last-child, .ai-fullview .ai-steps li::before { animation:none; }
 }
 
-/* Loading is the lit line everywhere: a faint rule with a short bright glint running along it, the
-   same light as the podium edges. The header's bottom edge while busy, the results placeholder, an AI
-   answer that's on its way and the busy composer all use it. Glow lives on the glint only. */
-.lit-wait, .serp .top::after, .serp .ai-followup::after {
+/* Loading has two looks. The results page uses one dot matrix wave: over the header, and over the quick
+   answer's card while it is on its way. AI Mode, which has neither, uses the lit line: a faint rule with a
+   short bright glint running along it, on an answer that's coming and on the busy composer. */
+.lit-wait, .serp .ai-followup::after {
   --lit:var(--ink);
   background:
     linear-gradient(90deg, transparent, color-mix(in srgb, var(--lit) 55%, transparent) 30%, color-mix(in srgb, var(--lit) 40%, #fff) 50%, color-mix(in srgb, var(--lit) 55%, transparent) 70%, transparent) -60% 0 / 34% 100% no-repeat,
@@ -753,36 +823,74 @@ body.has-rl.ai-fullview .ai-settings { top:calc(58px + var(--rl-h,34px)); }
   filter:drop-shadow(0 0 4px color-mix(in srgb, var(--lit) 60%, transparent));
   -webkit-mask:none; mask:none;
 }
-.serp:is([data-mode=balanced],[data-mode=research]) :is(.lit-wait, .top::after), .ai-skeleton.lit-wait { --lit:var(--signal); }
-.serp .top::after { height:2px; bottom:-1px; }
+.serp:is([data-mode=balanced],[data-mode=research]) .lit-wait, .ai-skeleton.lit-wait { --lit:var(--signal); }
+/* The header carries no line of its own: the matrix says it (this also drops archer.css's scanner). */
+.serp .top::after { display:none; }
 .lit-wait { display:block; height:2px; border-radius:2px; }
-.serp-wait .lit-wait { max-width:820px; margin-top:6px; }
 .ai-skeleton.lit-wait { display:none; max-width:720px; margin:18px 0 10px; }
-.ai-turn[aria-busy=true] .ai-skeleton.lit-wait { display:block; }
+.ai-fullview .ai-turn[aria-busy=true] .ai-skeleton.lit-wait { display:block; animation:lit-run 1.5s cubic-bezier(.5,0,.3,1) infinite; }
 .ai-turn.has-answer .ai-skeleton.lit-wait { margin-top:8px; }
-.serp .serp-wait .lit-wait, .ai-turn[aria-busy=true] .ai-skeleton.lit-wait,
-body.serp:not(:has(> main)) .top::after, .serp .top.is-busy::after, .serp .ai-followup.is-busy::after { animation:lit-run 1.5s cubic-bezier(.5,0,.3,1) infinite; }
-/* While the results are still coming the placeholder carries the line, so the header edge stays dark. */
-body.serp:not(:has(> main)) .top:not(.is-busy)::after { opacity:0; animation:none; }
-/* Loading lives on the header itself: a dot matrix on the field's 6px pitch covers the header, and a band
-   of light runs across it in steps, so the dots stay put and only their ink changes. Pure CSS, because no
-   script runs until the results stream in. Shown while the results are coming (and while .is-busy), in
-   mint when an AI mode is armed; the line under the header is gone, the header carries it. */
-.serp .top::before {
+.serp .ai-followup.is-busy::after { animation:lit-run 1.5s cubic-bezier(.5,0,.3,1) infinite; }
+/* The matrix: dots on the header field's 6px pitch, and a band of light that runs across them in steps, so
+   the dots stay put and only their ink changes. The band is sized and moved in vw, so the header and the
+   answer card show the same wave at the same place on screen; archer.js starts them on one clock
+   (syncLoading). Pure CSS, because no script runs until the results stream in. */
+.serp .top::before, .serp:not(.ai-fullview) .ai-workspace::before {
   content:""; position:absolute; inset:0; z-index:-1; pointer-events:none; opacity:0; transition:opacity .3s;
   --lit:var(--ink);
   background:radial-gradient(circle, color-mix(in srgb, var(--lit) 85%, transparent) 1.5px, transparent 1.9px) 0 0 / 6px 6px;
-  -webkit-mask:linear-gradient(90deg, transparent, rgb(0 0 0 / .18) 40%, #000 82%, transparent) -82% 0 / 45% 100% no-repeat;
-          mask:linear-gradient(90deg, transparent, rgb(0 0 0 / .18) 40%, #000 82%, transparent) -82% 0 / 45% 100% no-repeat;
+  -webkit-mask:linear-gradient(90deg, transparent, rgb(0 0 0 / .18) 40%, #000 82%, transparent) -45vw 0 / 45vw 100% no-repeat;
+          mask:linear-gradient(90deg, transparent, rgb(0 0 0 / .18) 40%, #000 82%, transparent) -45vw 0 / 45vw 100% no-repeat;
 }
-.serp:is([data-mode=balanced],[data-mode=research]) .top::before { --lit:var(--signal); }
+.serp:is([data-mode=balanced],[data-mode=research]) .top::before, .serp:not(.ai-fullview) .ai-workspace::before { --lit:var(--signal); }
 body.serp:not(:has(> main)) .top::before, .serp .top.is-busy::before { opacity:.8; animation:head-scan 1.6s steps(40, end) infinite; }
-@keyframes head-scan { from { -webkit-mask-position:-82% 0; mask-position:-82% 0; } to { -webkit-mask-position:182% 0; mask-position:182% 0; } }
-.serp .serp-wait .lit-wait { display:none; }
-@media(prefers-reduced-motion:reduce) {
-  body.serp:not(:has(> main)) .top::before, .serp .top.is-busy::before { animation:none; -webkit-mask-position:50% 0; mask-position:50% 0; }
-}
+/* The whole card is what's loading: the wave crosses it behind the text, and its edge and top light breathe
+   in the same beat. Once words arrive the dots step back so they never compete with them. */
+.serp:not(.ai-fullview) .ai-workspace { position:relative; isolation:isolate; }
+.serp:not(.ai-fullview) .ai-workspace::before { border-radius:inherit; }
+.serp:not(.ai-fullview) .ai-search[aria-busy=true] .ai-workspace { animation:card-beat 1.6s ease-in-out infinite; }
+.serp:not(.ai-fullview) .ai-search[aria-busy=true] .ai-workspace::before { opacity:.55; animation:head-scan 1.6s steps(40, end) infinite; }
+.serp:not(.ai-fullview) .ai-search[aria-busy=true] .ai-workspace:has(.ai-turn.has-answer)::before { opacity:.22; }
+.serp:not(.ai-fullview) #ai-search[aria-busy=true]::after { animation:card-light 1.6s ease-in-out infinite; }
+@keyframes head-scan { from { -webkit-mask-position:calc(-45vw - var(--at,0px)) 0; mask-position:calc(-45vw - var(--at,0px)) 0; } to { -webkit-mask-position:calc(100vw - var(--at,0px)) 0; mask-position:calc(100vw - var(--at,0px)) 0; } }
+@keyframes card-beat { 50% { border-color:color-mix(in srgb, var(--signal) 45%, var(--seam)); box-shadow:0 0 24px -8px color-mix(in srgb, var(--signal) 45%, transparent); } }
+@keyframes card-light { 0%, 100% { opacity:.45; } 50% { opacity:1; } }
 @keyframes lit-run { from { background-position:-60% 0, 0 0; } to { background-position:160% 0, 0 0; } }
 @media(prefers-reduced-motion:reduce) {
-  .lit-wait, .serp .top::after, .serp .ai-followup::after { animation:none !important; background-position:50% 0, 0 0; }
+  body.serp:not(:has(> main)) .top::before, .serp .top.is-busy::before, .serp:not(.ai-fullview) .ai-search[aria-busy=true] .ai-workspace::before {
+    animation:none; -webkit-mask-position:30vw 0; mask-position:30vw 0;
+  }
+  .serp:not(.ai-fullview) .ai-search[aria-busy=true] .ai-workspace, .serp:not(.ai-fullview) #ai-search[aria-busy=true]::after { animation:none; }
+  .lit-wait, .serp .ai-followup::after { animation:none !important; background-position:50% 0, 0 0; }
 }
+
+/* Once the page scrolls, the sheet's rounded top slides under the glass header and its edge would end in a
+   square cut. The lip, hung from the header's bottom, redraws that top edge (corners, hairline, sides) so the
+   sheet always reads as rounded; it moves with the header when the search row slides away. */
+.serp .top-lip {
+  position:absolute; left:0; right:0; top:100%; height:16px; pointer-events:none; opacity:0; transition:opacity .2s ease;
+  background:
+    radial-gradient(circle at 100% 100%, var(--sheet) 14px, var(--edge) 14.5px 15px, var(--frame) 15.5px) left 0 top 0 / 16px 16px no-repeat,
+    radial-gradient(circle at 0 100%, var(--sheet) 14px, var(--edge) 14.5px 15px, var(--frame) 15.5px) right 0 top 0 / 16px 16px no-repeat,
+    linear-gradient(var(--edge), var(--edge)) left 16px top 0 / calc(100% - 32px) 1px no-repeat,
+    linear-gradient(var(--edge), var(--edge)) left 0 top 16px / 1px 100% no-repeat,
+    linear-gradient(var(--edge), var(--edge)) right 0 top 16px / 1px 100% no-repeat,
+    var(--sheet);
+}
+.serp .top.is-scrolled .top-lip { opacity:1; }
+.ai-fullview .top-lip { display:none; }
+/* The header's dot field runs to the window's edges, across the frame's 8px gutters. */
+.serp:not(.ai-fullview) .top > .top-field { inset:0 -8px; width:calc(100% + 16px); }
+/* The system scrollbar is hidden on the results page; workspace.js draws the page's own (.page-scroll):
+   a 4px thumb in the right gutter, beside the sheet, that widens under the pointer and fades when idle. */
+html:has(> body.serp) { scrollbar-width:none; }
+html:has(> body.serp)::-webkit-scrollbar { display:none; }
+.page-scroll { position:fixed; z-index:30; right:0; top:calc(var(--head, 104px) + 6px); bottom:14px; width:8px; cursor:default; }
+.page-scroll[hidden], .ai-fullview .page-scroll { display:none; }
+.page-scroll-thumb {
+  position:absolute; top:0; right:2px; width:4px; border-radius:4px; background:#3a3d3c; opacity:0;
+  transition:opacity .3s ease, width .15s ease, background-color .15s ease; will-change:transform; touch-action:none;
+}
+.page-scroll.is-moving .page-scroll-thumb, .page-scroll:hover .page-scroll-thumb { opacity:1; }
+.page-scroll:hover .page-scroll-thumb, .page-scroll.is-dragging .page-scroll-thumb { width:6px; right:1px; background:#5a5e5c; }
+@media (prefers-reduced-motion:reduce) { .page-scroll-thumb { transition:none; } }

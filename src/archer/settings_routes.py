@@ -16,7 +16,7 @@ from archer import __version__, chatgpt_auth, claude_cli, companion, websearch
 from archer.ai_provider import ACCOUNTS, PROVIDERS, AIError, readiness, resolve
 from archer.ai_routes import guard, service as ai_service, set_cookie
 from archer.config import DATA_DIR, ROOT, settings
-from archer import tidbits
+from archer import searxng_control, tidbits
 from archer.settings_service import SECTIONS_ORDER, SPECS, SettingsError, SettingsService, apply_runtime, check_connection
 
 router = APIRouter()
@@ -180,6 +180,42 @@ async def reset_engines(request: Request):
         if not restarted:
             raise HTTPException(502, "SearXNG didn't come back. Start it from the tray icon.")
     return JSONResponse({"reset": True, "restarted": restarted})
+
+
+class SearxngAction(Input):
+    action: Literal["start", "stop", "restart", "test", "install"]
+
+
+@router.get("/api/app/searxng")
+async def searxng_state(request: Request):
+    """The monitor's heartbeat: polled while the Search pane is open."""
+    return JSONResponse(await searxng_control.snapshot(request.app.state.ext), headers={"Cache-Control": "no-store"})
+
+
+@router.get("/api/app/searxng/engines")
+async def searxng_engines(request: Request):
+    return JSONResponse(await searxng_control.engines(request.app.state.ext), headers={"Cache-Control": "no-store"})
+
+
+@router.get("/api/app/searxng/log")
+async def searxng_log():
+    return JSONResponse({"lines": searxng_control.log_lines()}, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/api/app/searxng")
+async def searxng_action(request: Request, body: SearxngAction):
+    guard(request, ai_service(request))
+    try:
+        if body.action == "test":
+            return JSONResponse(await searxng_control.test_search(request.app.state.searx))
+        if body.action == "install":
+            searxng_control.install()
+        else:
+            await searxng_control.act(body.action)
+    except searxng_control.ControlError as exc:
+        raise HTTPException(400, str(exc))
+    request.app.state.searx._cache.clear()
+    return JSONResponse({"done": True})
 
 
 @router.post("/api/app/onboarded")

@@ -76,7 +76,7 @@ def opts(pairs):
 
 SEARCH_PROVIDERS = (
     Option("duckduckgo", "DuckDuckGo", "Works right away. No key, no account. Best effort: it may slow down if you search a lot.", "No setup"),
-    Option("searxng", "SearXNG", "Your own metasearch instance (Docker). Most private, combines many engines.", "Self-hosted"),
+    Option("searxng", "SearXNG", "Your own metasearch engine, run by Archer on this PC. Most private, combines many engines.", "Self-hosted"),
     Option("google", "Google", "Google's results through Serper (2,500 free searches), or an existing Google search key.", "API key"),
     Option("brave", "Brave Search", "Brave's independent index through its official API. Includes a monthly credit.", "API key"),
 )
@@ -98,7 +98,11 @@ SPECS = (
 
     # ------------------------------------------------------------------ search
     Spec("search_provider", "search", "Search provider", "cards", options=SEARCH_PROVIDERS),
-    Spec("searxng_url", "search", "SearXNG address", "url", help="The SearXNG instance Archer queries for results and suggestions.", placeholder="http://127.0.0.1:8888", test="searxng", when="search_provider=searxng"),
+    Spec("searxng_runtime", "search", "Where SearXNG runs", "select", help="On this PC needs no Docker: Archer starts and stops it.",
+         options=opts((("native", "On this PC, run by Archer"), ("docker", "A Docker container"), ("external", "Somewhere else (Archer only queries it)")))),
+    Spec("searxng_autostart", "search", "Start SearXNG with Archer", "switch", help="Off, it waits for you to press Start.", when="searxng_runtime=native,docker"),
+    Spec("searxng_engines_off", "search", "Engines switched off", "engines"),
+    Spec("searxng_url", "search", "SearXNG address", "url", help="The SearXNG instance Archer queries for results and suggestions.", placeholder="http://127.0.0.1:8888", test="searxng", when="search_provider=searxng;searxng_runtime=docker,external"),
     Spec("google_backend", "search", "Connect Google through", "select", when="search_provider=google",
          help="Google stopped accepting new sign-ups for its own search API, which ends on 1 January 2027. Serper is open to everyone.",
          options=opts((("serper", "Serper.dev · recommended"), ("cse", "Google Programmable Search · existing keys")))),
@@ -315,7 +319,7 @@ class SettingsService:
                 errors[name] = "Unsupported value."
                 continue
             text = "" if value is None else str(value).strip()
-            if len(text) > 500 or re.search(r"[\r\n\x00]", text):
+            if len(text) > (4000 if spec.kind == "engines" else 500) or re.search(r"[\r\n\x00]", text):
                 errors[name] = "Use a single line of up to 500 characters."
                 continue
             if spec.kind == "url" and text and not re.match(r"^https?://[^\s/]+", text):
@@ -372,11 +376,16 @@ def friendly(error: dict, name: str = "") -> str:
 def apply_runtime(app, changed: list[str]) -> None:
     """Push live changes into clients created at startup."""
     state = app.state
+    if "searxng_runtime" in changed and settings.searxng_runtime != "native":
+        import sys
+        local = sys.modules.get("archer.searxng_local")
+        if local:  # Archer's own server has no job once SearXNG runs elsewhere
+            local.stop()
     if "searxng_url" in changed and getattr(state, "searxng", None) is not None:
         state.searxng.base_url = settings.searxng_url
     if "suggest_timeout" in changed and getattr(state, "searxng", None) is not None:
         state.searxng.timeout = httpx.Timeout(settings.suggest_timeout)
-    if {"searxng_url", "safesearch", "search_language", "search_provider", "suggest_provider", "google_backend",
+    if {"searxng_url", "searxng_runtime", "searxng_engines_off", "safesearch", "search_language", "search_provider", "suggest_provider", "google_backend",
             "serper_api_key", "google_api_key", "google_cx", "brave_api_key", "home_country", "search_fallback"} & set(changed) and getattr(state, "searx", None) is not None:
         state.searx._cache.clear()
         state.searx._suggest_cache.clear()

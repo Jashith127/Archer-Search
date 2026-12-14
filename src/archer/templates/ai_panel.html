@@ -1,5 +1,6 @@
 {% from "pixel_mark.html" import pixel_mark %}
 {% from "macros.html" import site_badge %}
+{% from "mode_glyph.html" import mode_glyph, MODE_MARKS %}
 <section class="ai-search" id="ai-search" data-snapshot="{{ ai.snapshot }}" data-csrf="{{ ai.csrf }}"
   data-configured="{{ 'true' if ai.configured else 'false' }}" data-consent="{{ 'true' if ai.consent else 'false' }}"
   data-default="{{ ai.default_mode }}" data-query="{{ v.q }}" data-fullview="{{ 'true' if ai_view else 'false' }}"
@@ -16,12 +17,10 @@
 
   {# Classic: a quiet, contextual way in. Shown only when a question would benefit, or an answer is waiting. #}
   <div class="ai-prompt" data-ai-prompt hidden>
-    {{ pixel_mark(18, 'ai-prompt-mark') }}
-    <span class="ai-prompt-text" data-ai-prompt-text>Archer can answer this from these results.</span>
-    <span class="ai-prompt-actions">
-      <button type="button" class="ai-link" data-ai-ask>Quick answer</button>
-      <button type="button" class="ai-link" data-ai-research>AI Mode <span aria-hidden="true">↗</span></button>
-    </span>
+    <p class="ai-prompt-head">{{ pixel_mark(16, 'ai-prompt-mark') }}<span data-ai-prompt-text>Archer can answer this from these results.</span></p>
+    <button type="button" class="ai-offer" data-ai-ask>{{ mode_glyph(MODE_MARKS.balanced) }}<span class="mode-text"><span class="mode-label">Quick answer</span><span class="mode-desc">A short answer above the links.</span></span></button>
+    <button type="button" class="ai-offer" data-ai-research>{{ mode_glyph(MODE_MARKS.research) }}<span class="mode-text"><span class="mode-label">AI Mode</span><span class="mode-desc">Research with sources and follow-ups.</span></span></button>
+    <p class="ai-prompt-foot">Nothing is sent until you choose one.</p>
   </div>
 
   <div class="ai-settings" data-ai-settings-panel role="dialog" aria-labelledby="ai-settings-title" hidden>

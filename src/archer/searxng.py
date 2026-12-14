@@ -382,7 +382,7 @@ class Search:
         limit = INTERACTIVE_LIMIT if quick else TIME_LIMIT
         params = {"q": q, "format": "json", "categories": category, "pageno": page,
                   "timeout_limit": round(max(0.05, remaining_time(limit + 0.2) - 0.2), 2),
-                  "disabled_engines": DISABLED_ENGINES}
+                  "disabled_engines": ",".join(filter(None, (DISABLED_ENGINES, settings.searxng_engines_off)))}
         if settings.safesearch is not None:
             params["safesearch"] = settings.safesearch
         if settings.search_language:

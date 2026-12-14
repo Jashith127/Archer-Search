@@ -260,14 +260,14 @@ def main() -> None:
             pass
     from archer import companion
     docker_boot = None
-    if _manages_docker():
+    if _manages_docker() and settings.searxng_autostart:
         from archer import autostart
         # Archer starts Docker hidden; Docker's own sign-in entry would open its dashboard too.
         companion.quiet_docker_desktop(take_over_autostart=sys.platform == "win32" and autostart.enabled())
         # In the background: Docker can take a while, and the fallback covers searches meanwhile.
         docker_boot = threading.Thread(target=companion.start_container, args=(settings.searxng_container,), daemon=True)
         docker_boot.start()
-    elif _manages_native_searxng():
+    elif _manages_native_searxng() and settings.searxng_autostart:
         # In the background for the same reason: the first search can fall back meanwhile.
         threading.Thread(target=companion.searxng_start, daemon=True).start()
 

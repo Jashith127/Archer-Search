@@ -64,6 +64,7 @@ SearXNG or a DeepSeek key.
   Spending caps price known models from list prices; local models cost nothing.
 - **Startup:** Start with Windows passes `--startup`, which honours a sign-in delay, a ready
   notification, what to open (tray, companion or search) and an optional SearXNG container.
+- **SearXNG in the companion (14 December 2026):** the Search pane shows SearXNG's state as a heartbeat (one cell per health check), with start, stop, restart, a test search, per-engine switches and the recent log with search terms removed.
 - **Docker in the background (17 October 2026):** when Archer manages SearXNG's container it
   starts Docker Desktop itself with `docker desktop start --detach`, after turning off Docker's
   "open dashboard on startup" setting, so no Docker window appears. While Archer starts with

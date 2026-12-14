@@ -5,27 +5,23 @@
 {% extends "base.html" %}
 {% from "pixel_mark.html" import pixel_mark %}
 {% from "search_box.html" import search_box %}
+{% from "mode_glyph.html" import mode_glyph as glyph, MODE_MARKS %}
 {% block title %}{{ q }} · Archer{% endblock %}
 {% block body_class %}serp tab-{{ tab }}{% if ai_view %} ai-fullview{% endif %}{% if compact_view(tab) %} compact-view{% endif %}{% endblock %}
 {% block workspace %}{% include "workspace_assets.html" %}{% endblock %}
 {% block body %}
 <header class="top">
   <canvas class="top-field" data-matrix="edge" aria-hidden="true"></canvas>
+  <span class="top-lip" aria-hidden="true"></span>
   <div class="wrap top-inner">
     <a class="brand" href="/" aria-label="Archer home">{{ pixel_mark(32) }}<span>Archer</span></a>
     {#- The mode belongs to the query: it sits in the bar, beside the button that sends it. #}
     {% call search_box(q, tab) %}
     {%- set choices = [
-      ("classic", "Classic", "Links and cards. No AI.", ["0000000","1111110","0000000","1111111","0000000","1110000","0000000"]),
-      ("balanced", "Balanced", "A quick answer above the links.", ["1111111","1111111","1111111","0000000","1111100","0000000","1110000"]),
-      ("research", "AI", "Research with sources and follow-ups.", ["0001000","0011100","0011100","0110110","0110110","1100011","1000001"])
+      ("classic", "Classic", "Links and cards. No AI.", MODE_MARKS.classic),
+      ("balanced", "Balanced", "A quick answer above the links.", MODE_MARKS.balanced),
+      ("research", "AI", "Research with sources and follow-ups.", MODE_MARKS.research)
     ] %}
-    {%- macro glyph(matrix) -%}
-    <svg viewBox="0 0 28 28" class="mode-mark" aria-hidden="true">
-      {%- set n = namespace(i=0) %}
-      {%- for line in matrix %}{% set y = loop.index0 %}{% for bit in line %}{% if bit == '1' %}<rect x="{{ 4*loop.index0 }}" y="{{ 4*y }}" width="3.2" height="3.2" rx=".8" style="--x:{{ loop.index0 }};--y:{{ y }};--i:{{ n.i }}"/>{% set n.i = n.i + 1 %}{% endif %}{% endfor %}{% endfor -%}
-    </svg>
-    {%- endmacro %}
     <div class="modes" data-modes>
       <button type="button" class="mode-trigger" data-mode-trigger aria-haspopup="menu" aria-expanded="false" aria-controls="mode-menu" aria-label="Answer mode: Classic">
         {{ glyph(choices[0][3]) }}<span class="mode-trigger-label">Classic</span>
@@ -88,8 +84,6 @@
   <p class="serp-wait-status">
     <span class="serp-wait-msg"><span>{% if starting %}Starting SearXNG · the first search after launch takes a few seconds{% else %}Searching the web{% endif %}</span><span>Still searching · some engines are slow to answer</span><span>Taking longer than usual</span></span>
   </p>
-  {#- The lit line: a faint rule with a bright glint running along it, the light of the podium edges. #}
-  <span class="lit-wait" aria-hidden="true"></span>
 </div>
 {% if capture_clicks %}<script src="{{ asset('search_clicks.js') }}"></script>{% endif %}
 {% endblock %}
