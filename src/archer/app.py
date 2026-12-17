@@ -19,12 +19,12 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from archer import __version__, browser_history, facts, tls, views, warm, websearch
+from archer import __version__, brave_budget, browser_history, facts, tls, views, warm, websearch
 from archer.fetcher import lead_image
 from archer.imagerank import rank_images, similar_query
 from archer.config import settings
 from archer.query import PLACE_TYPES, classify
-from archer.searxng import SearXNG, SUGGEST_LIMIT, SUGGEST_MIN, SUGGEST_MAX_LENGTH, active_limits, fallback_order, local_starting
+from archer.searxng import background_search, SearXNG, SUGGEST_LIMIT, SUGGEST_MIN, SUGGEST_MAX_LENGTH, active_limits, fallback_order, local_starting
 from archer.sources import USER_AGENT, TTLCache, aimodels, credits, esports, f1, games, lyrics, products, sports, watch, weather, wiki
 from archer.ai_routes import router as ai_router, service as ai_service, set_cookie as ai_cookie
 from archer.ai_provider import readiness
@@ -61,11 +61,14 @@ async def lifespan(app: FastAPI):
         if settings.personalize:
             threading.Thread(target=embeddings.warm, daemon=True).start()
         threading.Thread(target=_warm_templates, daemon=True).start()
+        admin_sync = asyncio.create_task(brave_budget.keep_synced(ext))
         browser_sync = asyncio.create_task(browser_history.keep_synced(app.state.history, lambda: app.state.personal))
         if aimodels.CACHE_FILE.exists():
             # Parse the saved AI-model catalog now (about a second), not during the first search.
             app.state.warm_catalog = asyncio.create_task(aimodels.ensure(ext))
         yield
+        admin_sync.cancel()
+        await asyncio.gather(admin_sync, return_exceptions=True)
         browser_sync.cancel()
         await app.state.ai.close()
         app.state.history.close()
@@ -753,10 +756,12 @@ async def api_filmography(request: Request, qid: str, tmdb: str = "") -> JSONRes
 
 @app.get("/api/spotify")
 async def api_spotify(request: Request, title: str = Query(..., min_length=1, max_length=120),
-                      artist: str = Query("", max_length=120)) -> JSONResponse:
+                      artist: str = Query("", max_length=120),
+                      kind: str = Query("track", pattern="^(track|album)$")) -> JSONResponse:
     """The Spotify player for a song or album Wikidata has no Spotify ID for, found through a web search."""
-    resp = await request.app.state.searx.search(f"{title} {artist} spotify".strip())
-    return JSONResponse(views.spotify_from_results(resp.results, title, artist) or {})
+    title = lyrics.clean_title(title)
+    resp = await background_search(request.app.state.searx, f"{title} {artist} spotify".strip())
+    return JSONResponse(views.spotify_from_results(resp.results, title, artist, kind) or {})
 
 
 @app.get("/api/news/thumb")

@@ -59,7 +59,7 @@ if (webResults.length) {
 
 // A tall information card opens compact so the web links are on the first screen (the height
 // limit is in archer.css). Its button shows only while something is actually cut off.
-for (const card of document.querySelectorAll("main > :is(.hero-entity, .hero-product, .hero-aimodel)")) {
+for (const card of document.querySelectorAll("main > :is(.hero-entity, .hero-product, .hero-aimodel):not(.hero-song, .song-panel)")) {
   const toggle = document.createElement("button");
   toggle.type = "button";
   toggle.className = "card-toggle";
@@ -4646,21 +4646,26 @@ for (const hero of $$("[data-finance]")) {
 }
 
 // ------------------------------------------------- music players (songs/albums)
-// Spotify and Apple Music players load with the page (lazily, as iframes); the YouTube video waits
+// Spotify and Apple Music players load eagerly once the streamed panel is in place; the YouTube video waits
 // behind its thumbnail until played.
 const PLAYER_HOSTS = ["https://www.youtube-nocookie.com/", "https://open.spotify.com/", "https://embed.music.apple.com/"];
 function mountEmbed(pane) {
   if (pane.querySelector("iframe")) return;
   const src = pane.dataset.embed;
-  if (!PLAYER_HOSTS.some((h) => src.startsWith(h))) return;
+  if (!src || !PLAYER_HOSTS.some((h) => src.startsWith(h))) return;
   const frame = el("iframe", {
-    src, title: `${pane.dataset.kind} player`, loading: "lazy",
+    src, title: `${pane.dataset.kind} player`, loading: "eager",
     allow: "autoplay; encrypted-media; fullscreen; picture-in-picture; clipboard-write",
     allowfullscreen: "",
     // YouTube refuses embeds without a Referer; the page itself sends none.
     referrerpolicy: "strict-origin-when-cross-origin",
   });
-  pane.replaceChildren(frame);
+  // Keep a usable link while a third-party player is starting.
+  const wait = $(".music-embed-wait", pane);
+  if (wait) {
+    frame.addEventListener("load", () => wait.remove(), { once: true });
+    pane.append(frame);
+  } else pane.replaceChildren(frame);
 }
 for (const pane of $$(".player-pane, .music-embed")) {
   $(".player-facade", pane)?.addEventListener("click", () => mountEmbed(pane));
@@ -4668,10 +4673,11 @@ for (const pane of $$(".player-pane, .music-embed")) {
 }
 for (const card of $$("[data-spotify-find]")) {
   const note = $(".watch-note", card);
-  getJSON(`/api/spotify?title=${encodeURIComponent(card.dataset.spotifyFind)}&artist=${encodeURIComponent(card.dataset.spotifyArtist || "")}`).then((found) => {
-    if (!found || !isHttp(found.embed)) { note.textContent = "Not found on Spotify automatically."; return; }
+  getJSON(`/api/spotify?kind=${card.dataset.spotifyKind || "track"}&title=${encodeURIComponent(card.dataset.spotifyFind)}&artist=${encodeURIComponent(card.dataset.spotifyArtist || "")}`).then((found) => {
+    if (!found || !isHttp(found.embed) || !isHttp(found.url)) { note.textContent = "Not found on Spotify automatically."; return; }
     // The player replaces the whole card; it carries its own Spotify branding and link.
     const pane = el("div", { class: "music-embed music-embed--spotify", "data-embed": found.embed, "data-kind": "spotify" });
+    pane.append(el("a", { class: "music-embed-wait", href: found.url, text: "Open on Spotify" }));
     card.replaceWith(pane);
     mountEmbed(pane);
   });

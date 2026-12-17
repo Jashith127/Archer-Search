@@ -39,6 +39,11 @@ class Settings(BaseSettings):
     search_provider: Literal["searxng", "duckduckgo", "google", "brave"] = "searxng"
     # When the provider fails (down, rate-limited, out of credit), show DuckDuckGo's results instead.
     search_fallback: bool = True
+    brave_admin_key: str = ""
+    brave_fallback: Literal["off", "last", "second"] = "off"
+    brave_monthly_usd: float = Field(5, ge=0, le=1000, allow_inf_nan=False)
+    brave_prior_calls: int = Field(0, ge=0, le=10000000)
+    brave_prior_month: str = ""
     # Address-bar suggestions: "auto" follows the search provider (Brave uses DuckDuckGo's).
     suggest_provider: Literal["auto", "searxng", "duckduckgo", "google", "off"] = "auto"
     # Google results: Serper.dev (open to new sign-ups) or a legacy Programmable Search key.

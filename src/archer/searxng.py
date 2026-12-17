@@ -29,6 +29,7 @@ PRIMARY_BUDGET = 1.5
 START_GRACE = 0.15
 RESEARCH_BUDGET = 8.0
 _attempt_end = ContextVar("search_attempt_end", default=None)
+_background = ContextVar("background_search", default=False)
 _research_context = ContextVar("search_research_context", default=False)
 log = logging.getLogger("archer.search")
 # Pictures and videos for a query barely change within the hour; web results and news stay at ten minutes.
@@ -41,7 +42,7 @@ SUGGEST_TTL = 60
 # SearXNG waits for its slowest engine (up to each engine's own timeout, several seconds for some).
 # Engines that haven't answered by then are left out and listed as unresponsive.
 TIME_LIMIT = 2.5
-INTERACTIVE_LIMIT = 0.80
+INTERACTIVE_LIMIT = 1.25  # Leave 250 ms of the primary budget for local transport and parsing.
 # Engines (as SearXNG's `name__category` preference ids) Archer turns off per request. Wikidata
 # only feeds SearXNG's infobox, which Archer doesn't show (it asks Wikidata itself), and it is often
 # the engine that runs into TIME_LIMIT. A !wd bang still reaches it.
@@ -112,10 +113,9 @@ class SearchResponse:
 # Engine suspensions inside SearXNG ("Suspended: too many requests", "CAPTCHA", "access denied") and
 # provider errors (429, used-up credits or quota, DuckDuckGo's bot check) all count. Not a bare "limit":
 # that also matched errors that aren't rate limits.
-RATE_LIMITED = re.compile(r"suspend|too many|captcha|access denied|rate.?limit|\b429\b|\b202\b|bot.?check|"
+RATE_LIMITED = re.compile(r"too many requests|captcha|access denied|rate.?limit|\b429\b|\b202\b|bot.?check|"
                           r"credits|quota|used up", re.I)
 COOLDOWN = 600       # seconds a rate-limited provider is skipped
-SHOWN_FOR = 3600     # seconds a rate limit stays in the banner after it was last seen
 _limits: dict[str, dict] = {}
 
 
@@ -152,15 +152,20 @@ def cooling(provider: str) -> bool:
 
 
 def active_limits() -> list[dict]:
-    """Rate limits seen within the last hour, newest first, for the banner."""
+    """Show only current cooldowns, including longer provider Retry-After windows."""
     now = time.time()
-    for key in [k for k, e in _limits.items() if now - e["seen"] > SHOWN_FOR]:
+    for key in [k for k, e in _limits.items() if e["until"] <= now]:
         _limits.pop(key)
     return sorted(_limits.values(), key=lambda e: e["seen"], reverse=True)
 
 
 def fallback_order(primary: str) -> list[str]:
-    """One distinct keyless fallback. API keys only apply to the explicitly selected primary."""
+    """Paid fallback requires a saved key and explicit opt-in."""
+    if primary == "searxng" and settings.brave_api_key and settings.brave_monthly_usd > 0:
+        if settings.brave_fallback == "last":
+            return [primary, "duckduckgo", "brave"]
+        if settings.brave_fallback == "second":
+            return [primary, "brave", "duckduckgo"]
     return [primary, "searxng" if primary == "duckduckgo" else "duckduckgo"]
 
 
@@ -269,7 +274,7 @@ class Search:
         # Search preferences are part of the key, so changing them never serves stale results.
         q = " ".join(q.split())
         research = _research_context.get()
-        key = (self._key(q, category, page), research)
+        key = (self._key(q, category, page), research, _background.get())
         if key not in self._search_pending:
             task = asyncio.create_task(self._search(q, category, page, research=research))
             self._search_pending[key] = task
@@ -287,7 +292,8 @@ class Search:
             "google:cse": (settings.google_api_key, settings.google_cx),
         }.get(backend, ())
         return (" ".join(q.split()).casefold(), category, page, settings.safesearch, settings.search_language, settings.home_country,
-                backend, settings.search_fallback, settings.searxng_url, hash(credential))
+                backend, settings.search_fallback, settings.searxng_url, hash(credential),
+                settings.brave_fallback, hash(settings.brave_api_key), settings.brave_monthly_usd)
 
     async def _search(self, q: str, category: str = "general", page: int = 1, *, research: bool = False) -> SearchResponse:
         from archer import websearch
@@ -302,6 +308,8 @@ class Search:
             name = "duckduckgo"  # e.g. news from a Google key that only covers web and images
         names = fallback_order(name) if settings.search_fallback else [name]
         names = [n for n in names if category in websearch.CATEGORIES.get(n, ())]
+        if name != "brave" and (category != "general" or research or _background.get()):
+            names = [n for n in names if n != "brave"]
         fresh = [n for n in names if not cooling(n.split(":")[0])]
         if len(fresh) != len(names):
             log.debug("search cooldown skipped %s", ", ".join(n for n in names if n not in fresh))
@@ -313,7 +321,10 @@ class Search:
         # (who failed first, why): the configured provider, even when its cooldown meant it wasn't asked.
         first = (primary, "rate-limited") if names[0] != name else None
         out, limited, working_empty = SearchResponse(error="No search provider is available."), [], None
+        # Preserve both original attempt windows. Only a third attempt adds latency.
         deadline = time.monotonic() + (RESEARCH_BUDGET if research else RECOVERY_BUDGET)
+        if len(names) == 3:
+            deadline += PRIMARY_BUDGET
         for i, current in enumerate(names):
             base, label = current.split(":")[0], websearch.LABELS.get(current.split(":")[0], current)
             fallback_left = i + 1 < len(names)
@@ -339,13 +350,17 @@ class Search:
             empty = not (got.results or got.answers or got.redirect)
             if got.results:
                 recovered(base)
-            if (got.error and RATE_LIMITED.search(got.error)) or (base == "searxng" and empty and engines):
-                reason = got.error or "every engine is rate-limited"
-                note_limit(label, reason, base, got.retry_after)
-                engines.append((label, reason))
+            # SearXNG reports only failed engines. Even an empty page says nothing
+            # about the availability of other queries or tabs. SearXNG handles
+            # per-engine backoff, Archer handles provider errors.
+            provider_limited = got.error and RATE_LIMITED.search(got.error)
+            if provider_limited:
+                note_limit(label, got.error, base, got.retry_after)
+                engines.append((label, got.error))
             limited += [e for e in engines if e not in limited]
             if first is None:
-                first = (label, "rate-limited" if engines else got.error or "no results")
+                first = (label, "rate-limited" if provider_limited
+                         else got.error or ("some engines were unavailable" if engines else "no results"))
             out = got
             if not empty:
                 break
@@ -354,9 +369,10 @@ class Search:
         if out.error and working_empty is not None:
             out = working_empty
         out.limited = limited
-        if limited and not (out.results or out.answers or out.redirect or out.error):
-            out.error = "Every search provider Archer can use is rate-limited right now" if len(names) > 1 else \
-                f"{websearch.LABELS.get(out.provider, out.provider)} is rate-limited right now"
+        if out.provider == "searxng" and out.unresponsive and not (
+            out.results or out.answers or out.redirect or out.error
+        ):
+            out.error = "SearXNG returned no results. Some engines were unavailable."
         if first and out.results and out.provider != name.split(":")[0]:
             why = "is rate-limited" if first[1] == "rate-limited" else f"didn't answer ({first[1]})"
             out.notice = f"{first[0]} {why}, so these results are from {websearch.LABELS.get(out.provider, out.provider)}."
@@ -473,6 +489,14 @@ class Search:
 
 
 SearXNG = Search  # the name earlier code and tests import
+
+
+async def background_search(search, *args):
+    token = _background.set(True)
+    try:
+        return await search.search(*args)
+    finally:
+        _background.reset(token)
 
 
 async def research_search(search, *args) -> SearchResponse:

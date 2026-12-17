@@ -396,6 +396,10 @@ body.c-app { display: grid; grid-template-rows: 56px minmax(0, 1fr); height: 100
 
 /* ================================================================= search */
 .c-chain { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0; color: var(--c-muted); font-size: 13.5px; }
+.c-brave-summary { padding: 16px 0; }
+.c-brave-summary .c-chain { row-gap: 4px; font-variant-numeric: tabular-nums; }
+.c-brave-summary .c-foot { margin-top: 5px; }
+.c-brave-summary a { text-decoration: underline; text-underline-offset: 3px; }
 .c-chain b { color: var(--c-text); font-weight: 500; }
 .c-chain em { color: var(--c-meta); font-style: normal; }
 .c-chain-line { width: 24px; height: 1px; background: var(--c-control-2); }

@@ -106,6 +106,58 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     return input.value.trim();
   };
+  function renderBrave() {
+    const node = $("[data-brave-usage]");
+    if (!node) return;
+    const usage = state.brave_usage;
+    if (!usage || usage.error) {
+      node.textContent = usage?.error || "Usage unavailable";
+      return;
+    }
+    const limit = Math.floor(Number(current("brave_monthly_usd")) * usage.per_usd + 1e-9);
+    const used = usage.calls + Math.max(usage.external || 0, Number(current("brave_prior_calls")));
+    const left = Math.max(0, Math.min(limit - used, usage.quota ?? Infinity));
+    const status = !left ? "API paused" : !fieldState("brave_api_key").set ? "Save a key to use Brave" :
+      left.toLocaleString() + " calls available";
+    node.replaceChildren(el("b", { textContent: status }),
+      document.createTextNode(usage.calls + " Archer calls · $" + (used / usage.per_usd).toFixed(3) + " estimated this month"));
+    if (usage.synced) node.append(el("span", {textContent: "Brave reported " + usage.admin_total.toLocaleString() +
+      " Search calls across your organization · checked " + usage.synced}));
+    if (usage.sync_error) node.append(el("span", {textContent: usage.sync_error}));
+    if (usage.quota != null) node.append(" · Brave allowance remaining (estimate) " + usage.quota);
+  }
+  $("[data-count-searches]")?.addEventListener("click", async event => {
+    const button = event.currentTarget, out = $("[data-search-volume]");
+    button.disabled = true;
+    out.textContent = "Counting local visits…";
+    try {
+      const {body} = await post("/api/settings/search-volume");
+      if (body.error) { out.textContent = body.error; return; }
+      const limit = Math.floor(Number(current("brave_monthly_usd")) * 200 + 1e-9);
+      const months = Object.entries(body.monthly);
+      const peak = Math.max(body.rolling, ...Object.values(body.monthly));
+      const label = m => new Date(m + "-01T00:00:00Z").toLocaleDateString("en", {month:"short",year:"numeric",timeZone:"UTC"});
+      out.replaceChildren(el("b", {textContent: body.rolling + " searches in the last " + (body.days || 1) + " days"}), el("br"),
+        "At one Brave call each, $" + (body.rolling / 200).toFixed(2) + ". Free results use no API credit.", el("br"),
+        "Your " + limit.toLocaleString() + " monthly calls " + (limit >= peak ? "cover" : "fall short of") +
+        " the highest observed count (" + peak + ").", el("br"),
+        "UTC months since " + body.since + " · First and current months may be partial.", el("br"),
+        months.map(([m,n]) => label(m) + " (" + n + ")").join(" · "));
+    } catch { out.textContent = "Could not estimate usage. Try again."; }
+    finally { button.disabled = false; }
+  });
+  async function refreshBrave() {
+    if (!$("[data-brave-usage]") || document.hidden || location.hash !== "#search") return;
+    try {
+      const response = await fetch("/api/settings/brave-usage", { cache: "no-store" });
+      if (response.ok) state.brave_usage = await response.json();
+    } catch { state.brave_usage = { error: "Usage unavailable" }; }
+    renderBrave();
+  }
+  window.addEventListener("focus", refreshBrave);
+  window.addEventListener("hashchange", refreshBrave);
+  setInterval(refreshBrave, 30000);
+
   const current = name => {
     const row = rows.find(r => r.dataset.field === name && !r.closest("[hidden]")) || rows.find(r => r.dataset.field === name);
     return row ? valueOf(row) : (fieldState(name).value ?? "");
@@ -207,6 +259,12 @@ document.addEventListener("DOMContentLoaded", () => {
     for (const node of $$("[data-address-host]")) node.textContent = current("public_host") || "archer.localhost";
     for (const node of $$("[data-address-port]")) node.textContent = current("port") || "4747";
     for (const node of $$("[data-chain-provider]")) node.textContent = optionText("search_provider");
+    for (const node of $$("[data-chain-next]")) {
+      const route = current("search_provider") === "searxng" ? current("brave_fallback") : "off";
+      node.textContent = route === "last" ? "DuckDuckGo → Brave API" :
+        route === "second" ? "Brave API → DuckDuckGo" : "DuckDuckGo";
+    }
+    renderBrave();
     for (const range of $$("[data-range]")) {
       const input = $("[data-input]", range.closest("[data-field]"));
       if (input.value !== "" && document.activeElement !== range) range.value = input.value;
@@ -545,7 +603,7 @@ document.addEventListener("DOMContentLoaded", () => {
     button.disabled = true;
     if (result) { result.className = "c-result is-busy"; result.textContent = "Checking…"; }
     try {
-      const { body } = await post("/api/settings/test", payload);
+      const { body } = await post("/api/settings/test", payload); if (["brave", "brave_admin"].includes(target)) refreshBrave();
       if (result) { result.className = "c-result " + (body.ok ? "is-ok" : "is-bad"); result.textContent = body.message; }
       if (body.models?.length) {
         const provider = current("ai_provider");
@@ -827,7 +885,8 @@ document.addEventListener("DOMContentLoaded", () => {
     };
     const plain = text => (text || "").replace(/,? in Archer's settings \(AI\)/, "");
     paint("search", p.search.label,
-      !p.search.ready ? plain(p.search.missing) : p.search.fallback && p.search.id !== "duckduckgo" ? "DuckDuckGo if it fails" : "No fallback needed",
+      !p.search.ready ? plain(p.search.missing) : p.search.fallback ? (p.search.id === "searxng" ? $("[data-chain-next]").textContent :
+        p.search.id === "duckduckgo" ? "SearXNG" : "DuckDuckGo") + " if it fails" : "Fallback off",
       p.search.ready ? "Ready" : "Needs setup", p.search.ready ? "ok" : "warn");
     paint("ai", p.ai.label + (p.ai.model ? " · " + p.ai.model : ""),
       !p.ai.ready ? plain(p.ai.missing) : !state.ai.consent ? "Turned off until you enable it"

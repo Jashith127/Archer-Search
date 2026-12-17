@@ -15,6 +15,11 @@
 
   {# Most entity panels are drawn by entity.html; the ones with their own layout name their file here. #}
   {% if v.hero and not early %}
+  {% if v.hero.kind == "song" and v.hero.data.apple_path and not v.hero.data.spotify_id %}
+  <link rel="preconnect" href="https://embed.music.apple.com">
+  {% elif v.hero.kind == "song" or v.hero.data.player %}
+  <link rel="preconnect" href="https://open.spotify.com">
+  {% endif %}
   {% set panel = v.hero.data.kind if v.hero.kind == "entity" else v.hero.kind %}
   {% set own = {"game": "game", "car": "car", "race": "race", "circuit": "circuit", "f1driver": "f1", "f1team": "f1",
                 "club": "club", "league": "league"}.get(panel) %}

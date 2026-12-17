@@ -31,7 +31,7 @@ DDG_HTML = """<div class="result results_links results_links_deep web-result">
 
 
 class Upstream:
-    """SearXNG with every engine suspended, and a working DuckDuckGo; counts who was asked."""
+    """SearXNG returning a provider-wide 429, and a working DuckDuckGo; counts who was asked."""
 
     def __init__(self, searxng_down=True, ddg_captcha=False):
         self.searxng_down, self.ddg_captcha, self.calls = searxng_down, ddg_captcha, []
@@ -50,7 +50,7 @@ class Upstream:
                                                           "thumbnail": "https://img.example.com/a_t.jpg", "width": 800, "height": 600}]})
         if request.url.path == "/search":
             if self.searxng_down:
-                return httpx.Response(200, json={"results": [], "unresponsive_engines": SUSPENDED})
+                return httpx.Response(429)
             return httpx.Response(200, json={"results": [{"title": "SearXNG result", "url": "https://example.net/x", "content": "From SearXNG.",
                                                           "engines": ["google"]}], "unresponsive_engines": []})
         return httpx.Response(404)
@@ -74,7 +74,7 @@ def test_rate_limited_searxng_falls_back_and_is_then_skipped():
     out = asyncio.run(s.search("why do cats knead"))
     assert out.provider == "duckduckgo" and [r.title for r in out.results] == ["Official guide", "Other guide"]
     assert out.notice == "SearXNG is rate-limited, so these results are from DuckDuckGo."
-    assert ("brave", "Suspended: too many requests") in out.limited and ("SearXNG", "every engine is rate-limited") in out.limited
+    assert out.limited == [("SearXNG", "SearXNG returned HTTP 429")]
     assert searxng.cooling("searxng") and not searxng.cooling("duckduckgo")
     upstream.calls.clear()
     again = asyncio.run(s.search("another question"))                   # straight to the free provider
@@ -260,3 +260,50 @@ def test_retry_after_overrides_the_default_cooldown(monkeypatch):
     clock[0] += 1
     asyncio.run(engine.search("third"))
     assert calls == ["/search", "/search"]
+
+
+@pytest.mark.parametrize("failures", [SUSPENDED, [SUSPENDED[0], ["google", "timeout"]]])
+def test_engine_failures_do_not_disable_other_searches(failures):
+    upstream = Upstream(searxng_down=False)
+
+    def reply(request):
+        if request.url.params.get("q") == "first" and request.url.path == "/search":
+            return httpx.Response(200, json={"results": [], "unresponsive_engines": failures})
+        return upstream(request)
+
+    service = search(reply)
+    fallback = asyncio.run(service.search("first"))
+    assert fallback.provider == "duckduckgo" and len(fallback.results) == 2
+    assert "some engines were unavailable" in fallback.notice
+    assert tuple(SUSPENDED[0]) in fallback.limited
+    assert not searxng.cooling("searxng")
+    assert asyncio.run(service.search("second")).results[0].title == "SearXNG result"
+
+
+def test_failed_images_cannot_block_web_or_cache_failure(monkeypatch):
+    monkeypatch.setattr(settings, "search_fallback", False)
+    upstream = Upstream(searxng_down=False)
+    calls = []
+
+    def reply(request):
+        calls.append(request.url.params["categories"])
+        if len(calls) == 1:
+            return httpx.Response(200, json={"results": [], "unresponsive_engines": [["brave.images", "CAPTCHA"]]})
+        return upstream(request)
+
+    service = search(reply)
+    assert "unavailable" in asyncio.run(service.search("cats", "images")).error
+    assert asyncio.run(service.search("cats")).results
+    assert asyncio.run(service.search("cats", "images")).results
+    assert calls == ["images", "general", "images"]
+
+
+def test_banner_expiry_follows_retry_after(monkeypatch):
+    monkeypatch.setattr(searxng.time, "time", lambda: 1000)
+    searxng.note_limit("SearXNG", "429", "searxng", "2")
+    searxng.note_limit("DuckDuckGo", "429", "duckduckgo", "7200")
+    monkeypatch.setattr(searxng.time, "time", lambda: 1002)
+    assert [e["provider"] for e in searxng.active_limits()] == ["duckduckgo"]
+    monkeypatch.setattr(searxng.time, "time", lambda: 5000)
+    assert searxng.active_limits() and searxng.cooling("duckduckgo")
+    assert not searxng.RATE_LIMITED.search("Suspended: timeout")

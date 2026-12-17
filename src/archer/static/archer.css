@@ -1068,13 +1068,13 @@ body.serp:not(:has(> main)) .pxmark { --wave: var(--serp-cycle); --step: 40ms; }
 .music-service--spotify .music-service-brand svg { color: #1ed760; }
 .music-service-head a, .music-lyrics a { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; color: var(--text-2); }
 /* Players sit bare in the column: no card, border or fill of our own behind them. */
-.music-embed { min-height: 152px; border-radius: 12px; overflow: hidden; background: transparent; }
+.music-embed { position: relative; min-height: 152px; border-radius: 12px; overflow: hidden; background: transparent; }
 .music-embed iframe { display: block; width: 100%; height: 152px; border: 0; }
-/* Apple Music's song player is 175px tall; the shimmer holds the space until the frame paints. */
+/* Apple Music's song player is 175px tall; reserve its space while the frame loads. */
 .music-embed[data-kind="applemusic"], .music-embed[data-kind="applemusic"] iframe { min-height: 175px; height: 175px; }
 .music-embed iframe { background: transparent; }
-.music-embed-wait { height: 152px; background: linear-gradient(100deg, transparent 30%, rgba(255, 255, 255, .05) 50%, transparent 70%) -100% 0 / 60% 100% no-repeat; animation: pd-sheen 1.4s ease-in-out infinite; }
-@media (prefers-reduced-motion: reduce) { .music-embed-wait { animation: none; } }
+.music-embed-wait { position: absolute; inset: 0; display: grid; place-items: center; background: var(--surface); color: var(--text-2); font-size: 14px; }
+a.music-embed-wait { text-decoration: underline; text-underline-offset: 3px; }
 .music-lyrics { display: grid; gap: 12px; align-content: start; }
 .music-lyrics .about-label, .music-lyrics p { margin: 0; }
 .music-lyrics p { font-size: 13px; color: var(--text-2); }
@@ -3508,7 +3508,7 @@ main .search-destination { padding-top: 12px; }
 /* Tall information cards open compact (the button is added by archer.js). `scripting` keeps the
    whole card readable without JavaScript and avoids a jump when the script arrives. */
 @media (scripting: enabled) {
-  main > :is(.hero-entity, .hero-product, .hero-aimodel):not(.is-open) { max-height: clamp(260px, 100vh - 340px, 560px); overflow: clip; }
+  main > :is(.hero-entity, .hero-product, .hero-aimodel):not(.hero-song, .song-panel):not(.is-open) { max-height: clamp(260px, 100vh - 340px, 560px); overflow: clip; }
 }
 main > .hero.is-clipped { margin-bottom: 0; padding-bottom: 0; border-bottom: 0; -webkit-mask-image: linear-gradient(#000 calc(100% - 72px), transparent); mask-image: linear-gradient(#000 calc(100% - 72px), transparent); }
 .card-toggle { display: block; width: 100%; margin: 0 0 26px; padding: 9px 0; background: none; border: 0; border-bottom: 1px solid var(--border-soft); color: var(--text-2); font: 500 13px var(--font); cursor: pointer; }

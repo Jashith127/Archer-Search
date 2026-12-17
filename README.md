@@ -5,13 +5,13 @@ answer cards come first, and AI is added only as much as you choose. Results com
 DuckDuckGo, your own SearXNG, Google or Brave; answers from DeepSeek, OpenAI, Claude,
 OpenRouter, a local Ollama model, or nothing at all. See [concept-note.md](concept-note.md) for the design.
 
-**[Download Archer for Windows](https://github.com/Jashith127/Archer-Search/releases/download/v0.1/ArcherSetup.exe)** · [Release notes](https://github.com/Jashith127/Archer-Search/releases/tag/v0.1)
+**[Download Archer for Windows](https://github.com/Jashith127/Archer-Search/releases/latest/download/ArcherSetup.exe)** · [Release notes](https://github.com/Jashith127/Archer-Search/releases/latest)
 
 ![Archer Setup opening on its hero: the pixel Archer mark assembled from a dot field](docs/screenshots/installer-hero.png)
 
 ## Install (one time)
 
-Download **ArcherSetup.exe** from [v0.1](https://github.com/Jashith127/Archer-Search/releases/tag/v0.1), then double-click it. You need Windows 10 or 11, an internet connection and at least 1 GB of free space. Setup downloads Python and dependencies through uv automatically; no separate Python or uv installation is needed.
+Download **ArcherSetup.exe** from [the latest release](https://github.com/Jashith127/Archer-Search/releases/latest), then double-click it. You need Windows 10 or 11, an internet connection and at least 1 GB of free space. Setup downloads Python and dependencies through uv automatically; no separate Python or uv installation is needed.
 
 Setup is one frameless window. Pick where results come from: SearXNG running on this PC (no Docker) or DuckDuckGo, both keyless, or Google (Serper) or Brave with an API key you can paste now or later. Optionally change the folder and whether Archer starts with Windows, then install. Afterwards you can try a search, open Archer's own setup and copy the details your browser needs. **Installed apps → Archer → Uninstall** opens the same window to remove Archer, keeping your settings and history unless you choose otherwise.
 

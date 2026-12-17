@@ -131,14 +131,35 @@
     {% call page_head("search", "Search") %}
     <p class="c-head-sub">Results come from <b data-live="search_provider">{{ p.search.label }}</b>. {{ intro.search[1] }}</p>
     <p class="c-chain" data-when="search_fallback=true;search_provider=searxng,google,brave" aria-label="Fallback order">
-      <b data-chain-provider>{{ p.search.label }}</b><span class="c-chain-line" aria-hidden="true"></span><em>if it fails</em><span class="c-chain-line" aria-hidden="true"></span><b>DuckDuckGo</b>
+      <b data-chain-provider>{{ p.search.label }}</b><span class="c-chain-line" aria-hidden="true"></span><em>if it fails</em><span class="c-chain-line" aria-hidden="true"></span><b data-chain-next>DuckDuckGo</b>
     </p>
     {% endcall %}
     {% call sec("Provider", "DuckDuckGo works with no setup. The others need an address or a key.") %}
     {{ named("search_provider", intro, items, "-search") }}
     <div class="c-list c-list--attached">
-      {% for name in ("searxng_url", "google_backend", "serper_api_key", "google_api_key", "google_cx", "brave_api_key") %}{{ named(name, intro, items, "-search") }}{% endfor %}
+      {% for name in ("searxng_url", "google_backend", "serper_api_key", "google_api_key", "google_cx") %}{{ named(name, intro, items, "-search") }}{% endfor %}
       {% call action_row("Check DuckDuckGo", "Runs one search to make sure DuckDuckGo is answering this computer.", "search_provider=duckduckgo", true) %}<button type="button" class="c-button c-test" data-test="duckduckgo">Test</button>{% endcall %}
+    </div>
+    {% endcall %}
+    {% call sec("Fallback order", "Archer stops at the first provider that returns results.") %}
+    <div class="c-list">
+      {{ named("search_fallback", intro, items, "-search") }}
+      {{ named("brave_fallback", intro, items, "-search") }}
+    </div>
+    {% endcall %}
+    <div data-when="search_provider=brave,searxng">
+      {% call sec("Brave Search API", "Each request reserves $0.005, including tests and failed attempts.") %}
+      <div class="c-brave-summary"><p class="c-chain" role="status" data-brave-usage></p>
+      <p class="c-foot">Archer estimates usage. Check your <a href="https://api-dashboard.search.brave.com/app" target="_blank" rel="noopener noreferrer">Brave dashboard</a> for actual credit.</p></div>
+      <div class="c-list">
+        {% for name in ("brave_monthly_usd", "brave_prior_calls", "brave_api_key", "brave_admin_key") %}{{ named(name, intro, items, "-search") }}{% endfor %}
+      </div>
+      {% endcall %}
+    </div>
+    {% call sec("Helium search estimate", "Count web searches in your default profile on this computer. Queries stay local. Reloads and repeats within 10 minutes count once.") %}
+    <div class="c-brave-summary">
+      <button type="button" class="c-button" data-count-searches>Estimate from Helium</button>
+      <p class="c-foot" role="status" data-search-volume></p>
     </div>
     {% endcall %}
     {% call sec("SearXNG", "The search engine Archer runs for itself: it asks many engines at once and merges what they return.") %}
@@ -165,7 +186,7 @@
       <ul class="sx-resting" data-sx-resting hidden></ul>
       <details class="sx-how"><summary>How it works here</summary>
         <p>SearXNG is open-source software that searches other engines for you and merges their results, without an account or key. "On this PC" means Archer keeps its own copy in <code>%LOCALAPPDATA%\Archer\searxng</code>, pinned to a release Archer has tested, and runs it as a background process that only this computer can reach. It starts with Archer and stops with it.</p>
-        <p>An engine that pushes back (too many requests, a CAPTCHA) rests for a few minutes while the others keep answering. If SearXNG itself can't answer, Archer uses DuckDuckGo when the fallback below is on.</p>
+        <p>An engine that pushes back (too many requests, a CAPTCHA) rests for a few minutes while the others keep answering. If SearXNG cannot answer, Archer follows the fallback order above.</p>
       </details>
     </div>
     <div class="c-list">
@@ -174,9 +195,9 @@
     <details class="sx-how" data-sx-engines><summary>Engines</summary><p>Switch off any you don't want asked. Takes effect on the next search.</p><div data-sx-engine-list></div></details>
     <details class="sx-how" data-sx-logs><summary>Recent log</summary><p>Held in memory only, with searches removed.</p><pre data-sx-log></pre></details>
     {% endcall %}
-    {% call sec("Results", "Fallback, filtering and the language results are in.") %}
+    {% call sec("Results", "Filtering and the language results are in.") %}
     <div class="c-list">
-      {% for name in ("search_fallback", "safesearch", "search_language") %}{{ named(name, intro, items, "-search") }}{% endfor %}
+      {% for name in ("safesearch", "search_language") %}{{ named(name, intro, items, "-search") }}{% endfor %}
     </div>
     {% endcall %}
     {% call sec("Layout", "How much each result shows. Applies to every search; Archer remembers it here rather than on the results page.") %}

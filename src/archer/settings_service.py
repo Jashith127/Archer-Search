@@ -15,7 +15,7 @@ from pathlib import Path
 import httpx
 from pydantic import ValidationError
 
-from archer import envfile, sources
+from archer import brave_budget, envfile, sources
 from archer.ai_provider import PROVIDERS, auth_mode, list_models, resolve
 from archer.config import DATA_DIR, ENV_FILE, Settings, settings
 
@@ -112,9 +112,19 @@ SPECS = (
          when="search_provider=google;google_backend=cse"),
     Spec("google_cx", "search", "Search engine ID", help="The “cx” of a Programmable Search Engine set to search the entire web.", placeholder="0123456789abc:defghij",
          when="search_provider=google;google_backend=cse"),
+    Spec("brave_admin_key", "search", "Brave Admin key", "secret", test="brave_admin",
+         help="Optional. Grant only usage:read. Archer checks your organization’s Search usage every five minutes. Reports can lag by 10 minutes.",
+         link=("Create Admin key", "https://api-dashboard.search.brave.com/app/admin-keys")),
     Spec("brave_api_key", "search", "Brave Search API key", "secret", help="Subscription token from Brave's API dashboard. The test uses one query.", placeholder="BSA…", test="brave",
-         when="search_provider=brave", link=("Get a key", "https://api-dashboard.search.brave.com/app/keys")),
-    Spec("search_fallback", "search", "Fall back to DuckDuckGo", "switch", help="If your provider is down, rate-limited or out of credit, show DuckDuckGo's results and say so."),
+         when="search_provider=brave,searxng", link=("Get a key", "https://api-dashboard.search.brave.com/app/keys")),
+    Spec("search_fallback", "search", "Use fallback providers", "switch", help="Try the next provider when a search fails or returns no results."),
+    Spec("brave_fallback", "search", "After SearXNG", "select", when="search_provider=searxng;search_fallback=true",
+         help="Brave API fallback is for web searches only. Media previews and AI research stay on free sources.",
+         options=opts((("off", "DuckDuckGo only"), ("last", "DuckDuckGo then Brave API"), ("second", "Brave API then DuckDuckGo")))),
+    Spec("brave_monthly_usd", "search", "Monthly spending limit", "number", minimum="0", maximum="1000", step="0.01", unit="USD",
+         help="Resets on the first of each month at 00:00 UTC. Set to 0 to pause API requests."),
+    Spec("brave_prior_calls", "search", "Other requests this month", "number", minimum="0", maximum="10000000", step="1",
+         help="Include earlier and external requests from the Brave dashboard. Exclude calls already counted here."),
     Spec("safesearch", "search", "SafeSearch", "select", help="Filtering requested from your search provider.",
          options=opts((("", "Provider default"), ("0", "Off"), ("1", "Moderate"), ("2", "Strict"))), optional=True),
     Spec("search_language", "search", "Results language", "select", help="Language hint sent with every search.", options=opts(LANGUAGES)),
@@ -264,6 +274,8 @@ class SettingsService:
             value = getattr(current, spec.name)
             # "explicit": saved in .env, not just Archer's default (setup only suggests values for defaults).
             item = {"name": spec.name, "locked": locked(spec.name), "explicit": bool(written & set(env_names(spec.name)))}
+            if spec.name == "brave_prior_calls" and current.brave_prior_month != brave_budget.month():
+                value = 0
             if spec.kind == "secret":
                 item.update(mask(value or ""))
             elif spec.name in AUTH_FIELDS:
@@ -338,6 +350,8 @@ class SettingsService:
                 changes.setdefault("ai_model", None)  # a key's model names differ from a plan's
         if not changes:
             return {"changed": [], "restart": self.restart_pending}
+        if "brave_prior_calls" in changes:
+            changes["brave_prior_month"] = brave_budget.month()
         text, loaded = self.candidate(changes)
         envfile.write(self.path, text)
         previous = {name: getattr(self.live, name) for name in BY_NAME}
@@ -386,7 +400,7 @@ def apply_runtime(app, changed: list[str]) -> None:
     if "suggest_timeout" in changed and getattr(state, "searxng", None) is not None:
         state.searxng.timeout = httpx.Timeout(settings.suggest_timeout)
     if {"searxng_url", "searxng_runtime", "searxng_engines_off", "safesearch", "search_language", "search_provider", "suggest_provider", "google_backend",
-            "serper_api_key", "google_api_key", "google_cx", "brave_api_key", "home_country", "search_fallback"} & set(changed) and getattr(state, "searx", None) is not None:
+            "serper_api_key", "google_api_key", "google_cx", "brave_api_key", "home_country", "search_fallback", "brave_fallback", "brave_monthly_usd", "brave_prior_calls"} & set(changed) and getattr(state, "searx", None) is not None:
         state.searx._cache.clear()
         state.searx._suggest_cache.clear()
     if {"semantic_model", "personalize", "ollama_embed_model"} & set(changed) and settings.personalize:
@@ -496,12 +510,16 @@ async def check_connection(client: httpx.AsyncClient, target: str, value: str = 
             if response.status_code != 200:
                 return {"ok": False, "message": f"Google answered HTTP {response.status_code}."}
             return {"ok": True, "message": "Key accepted · Google results are working (until Google retires this API on 1 January 2027)"}
+        if target == "brave_admin":
+            return await brave_budget.sync_usage(client, value)
         if target == "brave":
             key = value or settings.brave_api_key
             if not key:
                 return {"ok": False, "message": "Add a key first."}
-            response = await client.get("https://api.search.brave.com/res/v1/web/search", params={"q": "archer", "count": 1},
+            response = await brave_budget.request(client, "https://api.search.brave.com/res/v1/web/search", params={"q": "archer", "count": 1},
                                         headers={"X-Subscription-Token": key, "Accept": "application/json"}, timeout=8)
+            if response.status_code == 402:
+                return {"ok": False, "message": "Brave reported exhausted credit or a usage limit."}
             if response.status_code in (401, 403, 422):
                 return {"ok": False, "message": "Brave rejected this key."}
             if response.status_code == 429:
@@ -509,6 +527,8 @@ async def check_connection(client: httpx.AsyncClient, target: str, value: str = 
             if response.status_code != 200:
                 return {"ok": False, "message": f"Brave answered HTTP {response.status_code}."}
             return {"ok": True, "message": "Key accepted · Brave results are working"}
+    except brave_budget.Unavailable as exc:
+        return {"ok": False, "message": str(exc)}
     except (httpx.HTTPError, ValueError, AttributeError, KeyError, TypeError):
         if target == "ai" and (provider or settings.ai_provider) == "ollama" and not base:
             return {"ok": False, "message": "Ollama isn't running. Install it from ollama.com, open it, and try again."}

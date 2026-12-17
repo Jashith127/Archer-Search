@@ -18,6 +18,7 @@ from urllib.parse import parse_qs, quote_plus, urlsplit
 
 import httpx
 
+from archer import brave_budget
 from archer.config import settings
 from archer.searxng import Result, SearchResponse, _http_url, _to_result, remaining_time
 
@@ -228,8 +229,10 @@ async def brave(client: httpx.AsyncClient, q: str, category: str, page: int) -> 
             params["safesearch"] = "strict"  # the image endpoint accepts only off / strict
     else:
         params.update({"count": 20, "offset": min(page - 1, 9)})
-    resp = await client.get(f"https://api.search.brave.com/res/v1/{endpoint}/search", params=params,
+    resp = await brave_budget.request(client, f"https://api.search.brave.com/res/v1/{endpoint}/search", params=params,
                             headers={"X-Subscription-Token": settings.brave_api_key, "Accept": "application/json"}, timeout=remaining_time(10))
+    if resp.status_code == 402:
+        raise ProviderError("Brave reported exhausted credit or a usage limit")
     if resp.status_code in (401, 403):
         raise ProviderError("Brave rejected the API key")
     if resp.status_code == 429:
@@ -338,6 +341,8 @@ async def search(client: httpx.AsyncClient, name: str, q: str, category: str, pa
         return SearchResponse(error=f"{label} isn't set up yet. {missing}", provider=name.split(":")[0])
     try:
         return await BACKENDS[name](client, q, category, page)
+    except brave_budget.Unavailable as exc:
+        return SearchResponse(error=str(exc), provider="brave")
     except ProviderError as exc:
         return SearchResponse(error=str(exc), provider=name.split(":")[0], retry_after=exc.retry_after)
     except httpx.HTTPError as exc:

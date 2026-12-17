@@ -19,6 +19,8 @@ def default_providers(monkeypatch):
 def private_history(monkeypatch, tmp_path):
     """History goes to a throwaway database, never data/history.sqlite3, and matching stays lexical
     (no model download)."""
+    from archer import brave_budget
+    monkeypatch.setattr(brave_budget, "DB", tmp_path / "brave.sqlite3")
     from archer.app import app
     monkeypatch.setattr(history, "DB_PATH", tmp_path / "history.sqlite3")
     monkeypatch.setattr(settings, "semantic_model", "lexical")

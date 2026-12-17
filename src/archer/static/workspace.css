@@ -234,7 +234,7 @@ body.has-rl .serp .top, body.has-rl .serp .top.is-collapsed { top:var(--rl-h,34p
   --surface:#222424; --surface-2:#292b2b; --surface-3:#363838;
 }
 @media (scripting:enabled) {
-  .serp main > :is(.hero-entity,.hero-product,.hero-aimodel):not(.is-open) { max-height:max(clamp(260px, 100vh - 340px, 560px), var(--card-cut, 0px)); }
+  .serp main > :is(.hero-entity,.hero-product,.hero-aimodel):not(.hero-song,.song-panel):not(.is-open) { max-height:max(clamp(260px, 100vh - 340px, 560px), var(--card-cut, 0px)); }
 }
 /* Collapsed, the circuit draws smaller so map and podium share the first screen; opening redraws it full size. */
 .serp main > .hero-race:not(.is-open) .trk { max-height:300px; }

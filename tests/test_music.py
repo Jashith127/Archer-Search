@@ -60,3 +60,102 @@ def test_spotify_track_found_from_search_results():
                      "url": "https://open.spotify.com/track/0VjIjW4GlUZAMYd2vXMi3b"}
     assert spotify_from_results(results, "Save Your Tears", "The Weeknd") is None
     assert spotify_from_results([r("https://open.spotify.com/search/blinding", "Blinding Lights - Spotify search")], "Blinding Lights") is None
+
+
+def _track(title, artist, digit="1"):
+    return _result(f"{title} - song and lyrics by {artist} | Spotify",
+                   "https://open.spotify.com/track/" + digit * 22, "open.spotify.com")
+
+
+def _video(title, digit="1"):
+    return _result(title + " - YouTube", "https://www.youtube.com/watch?v=" + digit * 11, "youtube.com")
+
+
+def test_song_ranks_artist_and_version_over_result_order():
+    results = [
+        _track("Lights (Remix)", "Nova"),
+        _track("Lights", "Someone Else", "2"),
+        _video("Someone Else - Lights (Official Video)"),
+        _video("Nova - Lights (Slowed + Reverb)", "2"),
+        _video("Nova - Lights (Official Music Video)", "3"),
+        _track("Lights", "Nova", "3"),
+    ]
+    for query in ("lights by nova", "nova lights", "lights nova lyrics", "play nova lights"):
+        song = _song_from_results(query, results).data
+        assert song["spotify_id"] == "3" * 22
+        assert song["video_id"] == "3" * 11
+    assert _song_from_results("lights remix by nova", results).data["spotify_id"] == "1" * 22
+    assert not _song_from_results("lights by nova", results[:4])
+
+
+def test_official_video_and_non_latin_recordings_can_stand_alone():
+    song = _song_from_results("夜曲", [_video("周杰倫 - 夜曲 (Official Music Video)")])
+    assert song.data["artist"] == "周杰倫" and song.data["video_id"]
+    assert not _song_from_results("夜曲", [_video("周杰倫 - 夜曲 (Live)")])
+    assert _song_from_results("cancion", [_track("Canción", "Sol")]).data["title"] == "Canción"
+    assert not _song_from_results("夜曲", [_track("晴天", "周杰倫")])
+
+
+def test_spotify_does_not_borrow_evidence_from_snippets_or_albums():
+    from archer.views import spotify_from_results
+
+    wrong = _track("Lights", "Another Artist")
+    wrong.content = "Nova Lights"
+    album = _result("Lights - Album by Nova | Spotify", "https://open.spotify.com/album/" + "1" * 22,
+                    "open.spotify.com")
+    assert not spotify_from_results([wrong, album, _track("Lights (Acoustic)", "Nova")], "Lights", "Nova")
+    assert spotify_from_results([album], "Lights", "Nova", "album")
+
+
+def test_lyrics_refuse_other_artists_and_remixes():
+    def handler(request):
+        assert request.url.params["artist_name"] == "Nova"
+        return httpx.Response(200, json=[
+            {"trackName": "Lights", "artistName": "Wrong", "plainLyrics": "Wrong"},
+            {"trackName": "Lights (Remix)", "artistName": "Nova", "plainLyrics": "Remix"},
+        ])
+
+    async def fetch():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            return await lyrics.lookup(client, "Lights", "Nova")
+
+    assert asyncio.run(fetch()) == {}
+
+
+def test_song_entity_reuses_search_track_without_mutating_wiki():
+    from archer import views
+
+    data = {"title": "Lights (Nova song)", "music_artist": "Nova", "player": None}
+    filled = views._complete_song(views.Hero("entity", data), [_track("Lights", "Nova")])
+    assert filled.data["player"]["sources"][0]["url"].endswith("1" * 22)
+    assert data["player"] is None
+
+
+def test_qualified_song_does_not_wait_for_wikipedia(monkeypatch):
+    from archer import views
+    from archer.searxng import SearchResponse
+
+    async def blocked(*args):
+        await asyncio.Event().wait()
+
+    class Search:
+        async def search(self, *args):
+            return SearchResponse(results=[_track("Lights", "Nova")])
+
+    monkeypatch.setattr(views, "_ai_model_or_entity", blocked)
+
+    async def run():
+        view = await asyncio.wait_for(views.build(Search(), None, "lights by nova", "all", 1, defer=True), 1)
+        if view.pending:
+            view = await asyncio.wait_for(view.pending, 1)
+        assert view.hero.kind == "song"
+
+    asyncio.run(run())
+
+
+def test_apple_track_uses_recording_id_instead_of_album_id():
+    apple = _result("Lights - Song by Nova - Apple Music", "https://music.apple.com/in/album/lights/123?i=456",
+                    "music.apple.com")
+    assert _song_from_results("lights song by nova", [apple]).data["apple_path"] == "in/song/456"
+    apple.url = "https://music.apple.com/in/album/lights/123"
+    assert _song_from_results("lights", [apple]) is None

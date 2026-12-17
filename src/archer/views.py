@@ -4,12 +4,13 @@ import asyncio
 import logging
 import re
 from dataclasses import dataclass, field, replace
-from difflib import SequenceMatcher
-from urllib.parse import parse_qs, quote_plus, urlsplit
+from urllib.parse import urlsplit
 
 import httpx
 
-from archer import tidbits, warm
+from archer import music, tidbits, warm
+from archer.music import key as _music_key, spotify_from_results
+from archer.sources.lyrics import clean_title
 from archer.config import settings
 from archer.imagerank import rank_images
 from archer.quality import canonical, destination_evidence, joined_spelling, site_label
@@ -368,60 +369,25 @@ def _quick_answer(response: SearchResponse) -> Hero | None:
     return None
 
 
-_SPOTIFY_PAGE = re.compile(r"^https://open\.spotify\.com/(?:intl-[a-z]{2}/)?(track|album)/([A-Za-z0-9]{22})(?:[/?#]|$)")
-
-
-def spotify_from_results(results: list[Result], title: str, artist: str = "") -> dict | None:
-    """A Spotify track or album page among search results that names this title (and artist, when known)."""
-    def norm(text: str) -> str:
-        return re.sub(r"[^a-z0-9]+", "", text.casefold())
-    want, by = norm(title), norm(re.split(r",| and | & | feat", artist)[0]) if artist else ""
-    for result in results[:15]:
-        match = _SPOTIFY_PAGE.match(result.url)
-        text = norm(f"{result.title} {result.content}")
-        if match and want and want in text and (not by or by in text):
-            kind, item = match.groups()
-            return {"embed": f"https://open.spotify.com/embed/{kind}/{item}", "url": f"https://open.spotify.com/{kind}/{item}"}
-    return None
-
-
-_LYRICS_RESULT = re.compile(r"^(.+?)\s+[–—-]\s+(.+?)\s+Lyrics(?:\s*[|–-].*)?$", re.I)
-_TRACK_RESULT = re.compile(r"^(.+?)\s+[–—-]\s+song(?: and lyrics)? by (.+?)\s*\|\s*Spotify$", re.I)
-
-
-def _music_key(text: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "", text.casefold())
-
-
 def _song_from_results(query: str, results: list[Result]) -> Hero | None:
-    """Rescue songs without a Wikipedia article using a matching lyrics result."""
-    wanted = _music_key(query)
-    for result in results[:10]:
-        lyric = _LYRICS_RESULT.match(result.title) if result.host in ("genius.com", "azlyrics.com") else None
-        track = _TRACK_RESULT.match(result.title) if "/track/" in result.url and _SPOTIFY_PAGE.match(result.url) else None
-        if not (lyric or track):
-            continue
-        title, artist = (lyric[2], lyric[1]) if lyric else track.groups()
-        title, artist = title.strip(), artist.strip()
-        found = _music_key(title)
-        if not wanted or (wanted != found and (not lyric or SequenceMatcher(None, wanted, found).ratio() < .78)):
-            continue
-        video = next((r for r in results[:8] if r.host in ("youtube.com", "youtu.be")
-                      and SequenceMatcher(None, found, re.sub(r"[^a-z0-9]+", "", r.title.casefold())).ratio() > .35), None)
-        video_id = ""
-        if video:
-            parsed = urlsplit(video.url)
-            video_id = (parse_qs(parsed.query).get("v", [""])[0] if parsed.hostname in ("youtube.com", "www.youtube.com")
-                        else parsed.path.strip("/"))
-            if not re.fullmatch(r"[\w-]{11}", video_id):
-                video_id = ""
-        spotify_id = next((m[2] for r in results[:12] if (m := _SPOTIFY_PAGE.match(r.url)) and m[1] == "track"
-                           and found in _music_key(r.title) and _music_key(artist) in _music_key(r.title)), "")
-        return Hero("song", {"title": title, "artist": artist, "lyrics_url": result.url if lyric else "",
-                             "spotify_search": f"https://open.spotify.com/search/{quote_plus(title + ' ' + artist)}",
-                             "spotify_id": spotify_id, "video_id": video_id,
-                             "video_url": video.url if video_id else ""})
-    return None
+    if data := music.resolve(query, results):
+        return Hero("song", data)
+
+
+def _complete_song(hero: Hero, results: list[Result]) -> Hero:
+    """Fill missing IDs without changing the cached Wikipedia entity."""
+    data = hero.data
+    title, artist = clean_title(data["title"]), data.get("music_artist", "")
+    sources = [s for s in (data.get("player") or {}).get("sources", []) if "/album/" not in s["url"]]
+    kinds = {s["kind"] for s in sources}
+    if artist and "spotify" not in kinds and (track := spotify_from_results(results, title, artist)):
+        sources.append({"kind": "spotify", "label": "Spotify", **track})
+    if artist and "youtube" not in kinds and (video := music.video_for(results, title, artist, allow_uncredited=False)):
+        sources.append({"kind": "youtube", "id": video, "label": "Music video",
+                        "embed": f"https://www.youtube-nocookie.com/embed/{video}?autoplay=1&rel=0",
+                        "thumb": f"https://i.ytimg.com/vi/{video}/hqdefault.jpg",
+                        "url": f"https://www.youtube.com/watch?v={video}"})
+    return Hero("entity", {**data, "player": {"sources": sources}, "music_title": title})
 
 
 _SCREEN_HOSTS = re.compile(r"(^|\.)(imdb\.com|rottentomatoes\.com|tv\.apple\.com|netflix\.com|primevideo\.com|"
@@ -476,7 +442,7 @@ def _music_choice(query: Query, hero: Hero | None, results: list[Result]) -> Her
     s = song.data
     album_title = current["title"].split(" (", 1)[0]
     artist = _music_key(s["artist"])
-    album_source = spotify_from_results([r for r in results if "/album/" in r.url], s["title"], s["artist"])
+    album_source = spotify_from_results([r for r in results if "/album/" in r.url], s["title"], s["artist"], "album")
     if (_music_key(query.text) == _music_key(s["title"]) == _music_key(album_title)
             and (s["spotify_id"] or s["video_id"])
             and (album_source or artist in _music_key(current.get("music_artist") or current.get("description", "")))):
@@ -526,7 +492,16 @@ async def build(searx: SearXNG, ext: httpx.AsyncClient, q: str, tab: str, page: 
         async def finish() -> View:
             # Keep intermediate candidates off the view used by the streaming template.
             settled = replace(view)
-            if hero_future:
+            # Qualified, playable recordings need no Wikipedia disambiguation.
+            if (first_page_all and not about and query.kind in ("general", "question")
+                    and query.entity_hint in (None, ("music", "song")) and shown("song")
+                    and (direct := _song_from_results(query.text, response.results))
+                    and music.explicit(query.text, direct.data)):
+                settled.hero = direct
+                if hero_future:
+                    hero_future.cancel()
+                    await asyncio.gather(hero_future, return_exceptions=True)
+            elif hero_future:
                 _take_hero(settled, query, await hero_future)
             await _hero_phase(settled, ext, query, response, about)
             _drop_hidden(settled, query, response)
@@ -576,6 +551,8 @@ def _take_hero(view: View, query: Query, hero) -> None:
 
 async def _hero_phase(view: View, ext: httpx.AsyncClient, query: Query, response: SearchResponse, about: str) -> None:
     """Everything that decides the page's one hero once the search has answered."""
+    if view.hero and view.hero.kind == "song":
+        return
     if not (view.tab == "all" and view.page == 1):
         return
     if query.kind in ("general", "question") and (query.entity_candidate or about) \
@@ -596,6 +573,8 @@ async def _hero_phase(view: View, ext: httpx.AsyncClient, query: Query, response
         if song := _music_choice(query, view.hero, response.results):
             if song.kind == "song":
                 view.hero = Hero("entity", {**view.hero.data, "song_about": song.data["title"] + " (song)"})
+    if view.hero and view.hero.kind == "entity" and view.hero.data.get("music_form") == "song":
+        view.hero = _complete_song(view.hero, response.results)
     if query.kind == "places":
         view.hero = _places_hero(query, response)
     if not view.hero:

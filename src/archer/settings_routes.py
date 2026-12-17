@@ -16,7 +16,7 @@ from archer import __version__, chatgpt_auth, claude_cli, companion, websearch
 from archer.ai_provider import ACCOUNTS, PROVIDERS, AIError, readiness, resolve
 from archer.ai_routes import guard, service as ai_service, set_cookie
 from archer.config import DATA_DIR, ROOT, settings
-from archer import searxng_control, tidbits
+from archer import brave_budget, searxng_control, tidbits
 from archer.settings_service import SECTIONS_ORDER, SPECS, SettingsError, SettingsService, apply_runtime, check_connection
 
 router = APIRouter()
@@ -78,6 +78,7 @@ def state(request):
         "ai": {"consent": ai.consent, "mode": ai.mode, "configured": readiness(settings)[0]},
         "autostart": autostart_state(),
         "usage": usage(ai),
+        "brave_usage": brave_budget.snapshot(),
         "system": {
             "version": __version__, "data_dir": str(DATA_DIR), "folder": str(ROOT),
             "running_url": settings.base_url, "saved_url": f"http://{saved.public_host}:{saved.port}",
@@ -106,6 +107,11 @@ def page_context(request):
         "fallback_search_url": f"http://127.0.0.1:{settings.port}/search?q=%s"}
 
 
+@router.get("/api/settings/brave-usage")
+def brave_usage():
+    return JSONResponse(brave_budget.snapshot(), headers={"Cache-Control": "no-store"})
+
+
 @router.get("/api/settings")
 async def read_settings(request: Request):
     return JSONResponse(state(request), headers={"Cache-Control": "no-store"})
@@ -120,7 +126,7 @@ class Values(Input):
 
 
 class Test(Input):
-    target: Literal["ai", "tmdb", "searxng", "duckduckgo", "serper", "google", "brave"]
+    target: Literal["ai", "tmdb", "searxng", "duckduckgo", "serper", "google", "brave", "brave_admin"]
     value: str = Field(default="", max_length=500)
     base: str = Field(default="", max_length=300)
     provider: Literal["", "deepseek", "openai", "anthropic", "ollama", "openrouter", "custom"] = ""
@@ -155,7 +161,16 @@ async def save_settings(request: Request, body: Values):
     except OSError:
         raise HTTPException(500, "Archer couldn't write its .env file. Check that the folder is writable.")
     apply_runtime(request.app, result["changed"])
+    if "brave_admin_key" in result["changed"] and settings.brave_admin_key:
+        await brave_budget.sync_usage(request.app.state.ext)
     return JSONResponse({**result, "state": state(request)})
+
+
+@router.post("/api/settings/search-volume")
+async def search_volume(request: Request):
+    from archer.search_volume import report
+    guard(request, ai_service(request))
+    return JSONResponse(await asyncio.to_thread(report), headers={"Cache-Control": "no-store"})
 
 
 @router.post("/api/settings/test")

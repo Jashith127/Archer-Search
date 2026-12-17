@@ -22,7 +22,7 @@
 {% endif %}
 {%- endmacro %}
 
-<section class="hero hero-entity hero-entity--{{ e.kind }}{% if poster %} is-poster{% endif %}{% if not (v.lazy.news or e.watch) or sparse %} no-news{% endif %}{% if e.watch %} has-watch{% if not (tmdb_enabled() and e.watch.tmdb) and e.watch.services|length <= 1 %} watch-compact{% endif %}{% endif %}{% if e.player %} has-player{% endif %}{% if sparse %} is-sparse{% endif %}">
+<section class="hero hero-entity hero-entity--{{ e.kind }}{% if e.music_form == 'song' %} song-panel{% endif %}{% if poster %} is-poster{% endif %}{% if not (v.lazy.news or e.watch) or sparse %} no-news{% endif %}{% if e.watch %} has-watch{% if not (tmdb_enabled() and e.watch.tmdb) and e.watch.services|length <= 1 %} watch-compact{% endif %}{% endif %}{% if e.player %} has-player{% endif %}{% if sparse %} is-sparse{% endif %}">
   <div class="hero-head">
     <div class="hero-head-main">
       {{ hero_badge(e.badge.icon, e.badge.label, flag=e.flag if show_flag else "") }}
@@ -63,23 +63,25 @@
     {% endif %}
     <div class="music-side">
       {% set artist_tile = e.tiles|selectattr('label', 'equalto', 'Artist')|first|default(none) %}
+      {% set artist = e.music_artist or (artist_tile.value if artist_tile else '') %}
+      {% set track_title = e.music_title or e.title %}
       {% set spotify_sources = e.player.sources|selectattr('kind', 'equalto', 'spotify')|list %}
       {% for s in e.player.sources if s.kind != 'youtube' %}
       {# The player stands alone: no card or header around it. #}
       <div class="music-embed music-embed--{{ s.kind }}" data-embed="{{ s.embed }}" data-kind="{{ s.kind }}">
-        <div class="music-embed-wait" aria-hidden="true"></div>
+        <a class="music-embed-wait" href="{{ s.url }}">Open on {{ s.label }}</a>
       </div>
       {% endfor %}
       {% if not spotify_sources %}
       {# No Spotify ID on Wikidata: archer.js looks the track up (/api/spotify) and swaps the card for the bare player. #}
-      <section class="music-service music-service--spotify" data-spotify-find="{{ e.title }}" data-spotify-artist="{{ artist_tile.value if artist_tile else '' }}">
+      <section class="music-service music-service--spotify" data-spotify-find="{{ track_title }}" data-spotify-kind="{{ 'album' if e.music_form == 'album' else 'track' }}" data-spotify-artist="{{ artist }}">
         <div class="music-service-head"><span class="music-service-brand"><svg><use href="#b-spotify"/></svg>Spotify</span></div>
         <p class="watch-note">Finding this recording on Spotify…</p>
-        <a class="music-spotify-search" href="https://open.spotify.com/search/{{ (e.title ~ ' ' ~ (artist_tile.value if artist_tile else ''))|qs }}">Search on Spotify <svg class="tab-ext"><use href="#i-ext"/></svg></a>
+        <a class="music-spotify-search" href="https://open.spotify.com/search/{{ (track_title ~ ' ' ~ artist)|qs }}">Search on Spotify <svg class="tab-ext"><use href="#i-ext"/></svg></a>
       </section>
       {% endif %}
       {% if e.kind == 'music' %}
-      <section class="music-lyrics" data-lyrics-title="{{ e.title }}" data-lyrics-artist="{{ artist_tile.value if artist_tile else '' }}"><span class="about-label"><svg><use href="#u-music"/></svg>Lyrics</span>
+      <section class="music-lyrics" data-lyrics-title="{{ track_title }}" data-lyrics-artist="{{ artist }}"><span class="about-label"><svg><use href="#u-music"/></svg>Lyrics</span>
         <p class="music-lyrics-status">Finding a matching version…</p><a class="music-lyrics-source" href="/search?q={{ (e.title ~ ' lyrics')|qs }}">Search lyrics <svg class="tab-ext"><use href="#i-ext"/></svg></a>
       </section>
       {% endif %}

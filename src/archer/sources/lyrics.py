@@ -1,10 +1,10 @@
 """Small, on-demand LRCLIB lookup for song panels."""
 
 import re
-from difflib import SequenceMatcher
 
 import httpx
 
+from archer.music import key as artist_key, same_artist, title_key
 from archer.sources import TTLCache
 
 _cache = TTLCache(ttl=3600)
@@ -14,10 +14,6 @@ _TIMESTAMP = re.compile(r"^\[(?:\d{1,2}:)?\d{1,2}:\d{2}(?:\.\d+)?\]\s*")
 
 def clean_title(title: str) -> str:
     return _PAREN.sub("", title).strip()
-
-
-def _norm(value: str) -> str:
-    return re.sub(r"[^a-z0-9]+", " ", value.casefold()).strip()
 
 
 def _plain(record: dict) -> str:
@@ -35,25 +31,19 @@ async def lookup(client: httpx.AsyncClient, title: str, artist: str = "") -> dic
         return hit
     if len(title) < 2:
         return {}
-    resp = await client.get("https://lrclib.net/api/search", params={"track_name": title}, timeout=6)
+    params = {"track_name": title}
+    if artist:
+        params["artist_name"] = artist
+    resp = await client.get("https://lrclib.net/api/search", params=params, timeout=6)
     resp.raise_for_status()
     candidates = resp.json()
     if not isinstance(candidates, list):
         return {}
-    title_key, artist_key = _norm(title), _norm(artist)
-
-    def score(record: dict) -> float:
-        if not isinstance(record, dict):
-            return -1
-        track = _norm(record.get("trackName") or record.get("name") or "")
-        name = _norm(record.get("artistName") or "")
-        title_score = SequenceMatcher(None, title_key, track).ratio()
-        artist_score = max((SequenceMatcher(None, part.strip(), name).ratio()
-                            for part in artist_key.split(",") if part.strip()), default=0)
-        return title_score + (artist_score * .3 if artist_key else 0)
-
-    ranked = sorted(candidates, key=score, reverse=True)
-    best = next((r for r in ranked if score(r) >= (.98 if not artist_key else .95) and _plain(r)), None)
+    wanted = title_key(title)
+    matches = [r for r in candidates if isinstance(r, dict) and wanted
+               and title_key(r.get("trackName") or r.get("name") or "") == wanted
+               and (not artist or same_artist(artist, r.get("artistName") or "")) and _plain(r)]
+    best = max(matches, key=lambda r: artist_key(r.get("artistName") or "") == artist_key(artist), default=None)
     if not best:
         return _cache.put(key, {})
     out = {"title": best.get("trackName") or best.get("name") or title,
