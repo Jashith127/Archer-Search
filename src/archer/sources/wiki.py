@@ -1,6 +1,8 @@
 """Entity panels from Wikipedia (match, description, image) and Wikidata (typed facts)."""
 
 import asyncio
+import json
+import sqlite3
 import re
 import time
 from datetime import date
@@ -8,7 +10,8 @@ from urllib.parse import quote, unquote, urlsplit
 
 import httpx
 
-from archer.config import settings
+from archer.config import DATA_DIR, settings
+from archer import warm
 from archer.sources import TTLCache, watch
 from archer.sources.watch import tickets as watch_tickets
 
@@ -17,6 +20,9 @@ WD_API = "https://www.wikidata.org/w/api.php"
 WDQS = "https://query.wikidata.org/sparql"
 
 _entity_cache = TTLCache(ttl=86400)
+PANEL_CACHE = DATA_DIR / "tidbit-panels.sqlite3"
+PANEL_CACHE_VERSION = 1
+
 _works_cache = TTLCache(ttl=86400)
 _pending: dict[str, asyncio.Task] = {}  # lookups in flight, shared by everyone asking for the same name
 _country_iso: dict[str, str] = {}  # country QID -> ISO code, for the flag on "Country" tiles
@@ -768,55 +774,145 @@ async def _nothing() -> str:
     return ""
 
 
+def _disk_key(title: str) -> str:
+    return f"{PANEL_CACHE_VERSION}:{settings.home_country}:{settings.home_currency}:{title.casefold()}"
+
+
+def _disk_read(title: str) -> dict | None:
+    if not PANEL_CACHE.is_file():
+        return None
+    try:
+        with sqlite3.connect(PANEL_CACHE, timeout=0.25) as db:
+            row = db.execute("SELECT payload FROM panels WHERE key=? AND expires>?", (_disk_key(title), time.time())).fetchone()
+        return json.loads(row[0]) if row else None
+    except (OSError, sqlite3.Error, ValueError):
+        return None
+
+
+def _disk_write(panel: dict) -> None:
+    # Only canonical public entity data is persisted, never query aliases or a user's meaning choices.
+    try:
+        PANEL_CACHE.parent.mkdir(parents=True, exist_ok=True)
+        with sqlite3.connect(PANEL_CACHE, timeout=0.25) as db:
+            db.execute("CREATE TABLE IF NOT EXISTS panels (key TEXT PRIMARY KEY, expires REAL, payload TEXT)")
+            db.execute("DELETE FROM panels WHERE expires<=?", (time.time(),))
+            db.execute("INSERT OR REPLACE INTO panels VALUES (?, ?, ?)",
+                       (_disk_key(panel["title"]), time.time() + 86400, json.dumps(panel, ensure_ascii=False)))
+            db.execute("DELETE FROM panels WHERE key NOT IN (SELECT key FROM panels ORDER BY expires DESC LIMIT 512)")
+    except (OSError, sqlite3.Error, ValueError):
+        pass  # An unavailable cache must never stop retrieval.
+
+
 async def lookup(client: httpx.AsyncClient, candidate: str, *, fresh: bool = False) -> dict | None:
     key = candidate.lower()
     if not fresh and (hit := _entity_cache.get(key)) is not None:
         return hit or None
     task = _pending.get(key)
     if fresh or task is None or task.get_loop() is not asyncio.get_running_loop():
-        task = asyncio.ensure_future(_lookup(client, candidate, key))
+        task = asyncio.ensure_future(_lookup(client, candidate, key, fresh=fresh))
         _pending[key] = task
         task.add_done_callback(lambda done: _pending.pop(key, None) if _pending.get(key) is done else None)
     # Shielded: a page that stops waiting must not cancel a lookup another search shares.
     return await asyncio.shield(task)
 
 
-async def _lookup(client: httpx.AsyncClient, candidate: str, key: str) -> dict | None:
-    (page, corrected), guess = await asyncio.gather(_find_page(client, candidate), _entity_by_title(client, candidate))
-    if not page:
-        _entity_cache.put(key, {})
-        return None
-    # Two spellings of one name ("the bear tv series", and the web's "The Bear (TV series)" that
-    # views prefetches meanwhile) resolve to the same item: build its panel once, shared by QID.
-    qid = page["pageprops"]["wikibase_item"]
-    task = _building.get(qid)
-    if task is None or task.get_loop() is not asyncio.get_running_loop():
-        task = asyncio.ensure_future(_panel(client, page, guess))
-        _building[qid] = task
-        task.add_done_callback(lambda done: _building.pop(qid, None) if _building.get(qid) is done else None)
-    out = await asyncio.shield(task)
-    # The article's own title answers from the cache next time, whoever typed what.
-    _entity_cache.put(page["title"].lower(), out)
-    return _entity_cache.put(key, {**out, "corrected": True} if corrected else out)
+async def resolve_identity(client: httpx.AsyncClient, candidate: str, *, fresh: bool = False) -> dict | None:
+    """Resolve the article and its type, without reading dependent labels for the bento."""
+    key = candidate.lower()
+    if not fresh and (hit := _entity_cache.get(key)) is not None:
+        return hit or None
+
+    async def fetch():
+        if not fresh and (saved := await asyncio.to_thread(_disk_read, candidate)):
+            return _entity_cache.put(key, saved)
+        (page, corrected), guess = await asyncio.gather(_find_page(client, candidate), _entity_by_title(client, candidate))
+        if not page:
+            _entity_cache.put(key, {})
+            return None
+        qid = page["pageprops"]["wikibase_item"]
+        if guess.get("id") != qid:
+            guesses = await warm.shared(("wiki claims", id(client), qid),
+                                        lambda: _wbget(client, [qid], "claims|descriptions|labels"))
+            guess = guesses.get(qid, {})
+        kind = _kind(guess)
+        # A racing driver may need a standings lookup to establish the correct specialist type.
+        if kind == "person" and RACING_DRIVER & set(_ids(guess, "P106", 40)):
+            from archer.sources import f1
+            try:
+                if (hit := await f1.find(client, page["title"])) and hit[0] == "driver":
+                    kind = "f1driver"
+            except Exception:  # the generic person is still a valid identity
+                pass
+        music_types = set(_ids(guess, "P31", 20)) if kind == "music" else set()
+        music_form = ("album" if music_types & {"Q482994", "Q208569", "Q169930", "Q2031291"}
+                      else "song" if music_types & {"Q7366", "Q134556", "Q105543609"} else "")
+        return {"title": page["title"], "qid": qid, "kind": kind, "music_form": music_form,
+                "description": page.get("description") or guess.get("descriptions", {}).get("en", {}).get("value", ""),
+                "corrected": corrected, "_resolved": (page, guess, key)}
+
+    return await fetch() if fresh else await warm.shared(("wiki identity", id(client), key), fetch)
+
+
+async def _lookup(client: httpx.AsyncClient, candidate: str, key: str, *, fresh: bool = False) -> dict | None:
+    identity = await resolve_identity(client, candidate, fresh=fresh)
+    return await enrich_identity(client, identity, fresh=fresh) if identity else None
 
 
 _building: dict[str, asyncio.Task] = {}
+_building_updates: dict[str, tuple[list, dict | None]] = {}
 
 
-async def _panel(client: httpx.AsyncClient, page: dict, guess: dict) -> dict:
-    """The panel for a resolved Wikipedia page (with the Wikidata item guessed from its title, if any)."""
+async def enrich_identity(client: httpx.AsyncClient, identity: dict, progress=None, *, fresh: bool = False) -> dict:
+    """Build only the selected meaning. Concurrent searches share the canonical QID's work."""
+    if "_resolved" not in identity:
+        return identity
+    page, entity, key = identity["_resolved"]
+    qid = identity["qid"]
+    corrected = identity.get("corrected", False)
+    if not fresh and (cached := _entity_cache.get(page["title"].lower())):
+        return _entity_cache.put(key, {**cached, "corrected": corrected})
+    task = _building.get(qid)
+    if task is None or task.get_loop() is not asyncio.get_running_loop():
+        _building_updates[qid] = ([], None)
+
+        def publish(partial):
+            listeners, _ = _building_updates[qid]
+            _building_updates[qid] = (listeners, partial)
+            for listener in list(listeners):
+                listener(partial)
+
+        task = asyncio.ensure_future(_panel(client, page, entity, kind=identity["kind"], progress=publish))
+        _building[qid] = task
+
+        def finished(done):
+            if _building.get(qid) is done:
+                _building.pop(qid, None)
+                _building_updates.pop(qid, None)
+
+        task.add_done_callback(finished)
+    listeners, previous = _building_updates.get(qid, ([], None))
+    if progress:
+        listeners.append(progress)
+        if previous:
+            progress(previous)
+    try:
+        out = await asyncio.shield(task)
+    finally:
+        if progress and progress in listeners:
+            listeners.remove(progress)
+    complete = not out.get("_incomplete", False)
+    out = {k: v for k, v in out.items() if k != "_incomplete"}
+    if complete:
+        # Write behind the final rendering, so disk I/O cannot delay the panel.
+        warm.start(("panel disk cache", qid, id(client)), lambda: asyncio.to_thread(_disk_write, out))
+    ttl = 86400 if complete else 60
+    _entity_cache.put(page["title"].lower(), out, ttl=ttl)
+    return _entity_cache.put(key, {**out, "corrected": True} if corrected else out, ttl=ttl)
+
+
+async def _panel(client: httpx.AsyncClient, page: dict, entity: dict, *, kind: str, progress=None) -> dict:
+    """Enrich the selected entity, publishing ready facts while name and flag requests run."""
     qid = page["pageprops"]["wikibase_item"]
-    entity = guess if guess.get("id") == qid else (await _wbget(client, [qid], "claims|descriptions|labels")).get(qid, {})
-    kind = _kind(entity)
-    # A rookie's Wikidata often says "racing driver" months before it says "Formula One driver"; if they
-    # are in this season's F1 standings (one Jolpica table, cached an hour), they get the F1 panel anyway.
-    if kind == "person" and RACING_DRIVER & set(_ids(entity, "P106", 40)):
-        from archer.sources import f1
-        try:
-            if (hit := await f1.find(client, page["title"])) and hit[0] == "driver":
-                kind = "f1driver"
-        except Exception:  # noqa: BLE001 - Jolpica down just means the athlete panel
-            pass
 
     ref_props = ["P19", "P20", "P106", "P26", "P22", "P25", "P57", "P750", "P161", "P136", "P449", "P50", "P123",
                  "P495", "P740", "P264", "P527", "P112", "P169", "P159", "P17", "P6", "P141", "P171",
@@ -843,10 +939,51 @@ async def _panel(client: httpx.AsyncClient, page: dict, guess: dict) -> dict:
             refs.add(v["unit"].rsplit("/", 1)[-1])
     # The country's ISO code (for a flag on its tile) comes alongside the labels, not after them.
     country_ids = _ids(entity, "P17", 1) or _ids(entity, "P495", 1)
-    label_ents, iso = await asyncio.gather(_wbget(client, sorted(r for r in refs if r.startswith("Q")), "labels"),
-                                           _iso_code(client, country_ids[0]) if country_ids else _nothing())
-    labels = {k: _label(v, k) for k, v in label_ents.items()}
+    ids = sorted(r for r in refs if r.startswith("Q"))
+    # Names for the primary visible cells go in the first batch. Remaining batches can arrive independently.
+    primary = {i for p in ("P57", "P136", "P495", "P50", "P175", "P169", "P36", "P19", "P106", "P161")
+               for i in _ids(entity, p)}
+    ids.sort(key=lambda i: (i not in primary, i))
+    labels = {qid: qid for qid in ids}
+    async def get_labels(batch):
+        try:
+            return await _wbget(client, batch, "labels")
+        except (httpx.HTTPError, ValueError):
+            return {}  # one failed batch must not discard unrelated direct facts
 
+    batches = [asyncio.create_task(get_labels(ids[i:i + 50])) for i in range(0, len(ids), 50)]
+    flag_task = asyncio.create_task(_iso_code(client, country_ids[0]) if country_ids else _nothing())
+    async def preview_update():
+        try:
+            progress(await _format_panel(client, page, entity, kind, labels, "", country_ids, preview=True))
+        except (ValueError, KeyError, TypeError, IndexError):
+            # A specialist formatter may need names before it can form a valid preview.
+            pass
+
+    try:
+        if progress:
+            await preview_update()
+        for finished in asyncio.as_completed(batches):
+            label_ents = await finished
+            labels.update({k: _label(v, k) for k, v in label_ents.items()})
+            if progress and label_ents:
+                await preview_update()
+        iso = await flag_task
+        out = await _format_panel(client, page, entity, kind, labels, iso, country_ids)
+        if any(labels[qid] == qid for qid in ids):
+            out["_incomplete"] = True
+        return out
+    finally:
+        for task in (*batches, flag_task):
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*batches, flag_task, return_exceptions=True)
+
+
+async def _format_panel(client: httpx.AsyncClient, page: dict, entity: dict, kind: str,
+                        labels: dict, iso: str, country_ids: list, *, preview: bool = False) -> dict:
+    """The same formatter serves the early raw facts and the fully enriched panel."""
+    qid = page["pageprops"]["wikibase_item"]
     def names(prop: str, limit: int = 3) -> str:
         return ", ".join(labels.get(i, i) for i in _ids(entity, prop, limit))
 
@@ -1327,7 +1464,7 @@ async def _panel(client: httpx.AsyncClient, page: dict, guess: dict) -> dict:
         from archer.sources import esports as es
         games = es.games_in(page.get("description") or "", page.get("extract") or "")
         player = kind == "esplayer"
-        if not games and await es.on_vlr(client, page["title"], "player" if player else "team"):
+        if not games and not preview and await es.on_vlr(client, page["title"], "player" if player else "team"):
             games = ["valorant"]
         born_txt, _, born = _fmt_time(_first(entity, "P569"))
         founded_txt, founded_y, _ = _fmt_time(_first(entity, "P571"))

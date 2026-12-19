@@ -179,23 +179,25 @@ def _for_game(hero: Hero | None, hint: tuple[str, str] | None) -> Hero | None:
     return Hero("entity", {**data, "esports": {**data["esports"], "game": game, "games": games, "color": info["color"]}})
 
 
-async def _entity(ext: httpx.AsyncClient, query: Query) -> Hero | None:
+async def _entity(ext: httpx.AsyncClient, query: Query, resolve_first: bool = False) -> Hero | None:
+    lookup = wiki.resolve_identity if resolve_first else wiki.lookup
     if f1.is_series(query.text):
-        return await _about(ext, "Formula One")
+        return await _about(ext, "Formula One", resolve_first)
     if query.entity_hint:
         # "archer show": search for the TV series by name; the bare "Archer" is Archery.
         kind, words = query.entity_hint
-        data = await wiki.lookup(ext, f"{query.entity_candidate} {words}")
+        data = await lookup(ext, f"{query.entity_candidate} {words}")
         if data and _hint_ok(data, query.entity_hint):
             return Hero("entity", data)
-    data = await wiki.lookup(ext, query.entity_candidate)
+    data = await lookup(ext, query.entity_candidate)
     if data and not _hint_ok(data, query.entity_hint):
         return None  # the wrong kind of thing; the web results may still name the right article
     return Hero("entity", data) if data else None
 
 
-async def _about(ext: httpx.AsyncClient, title: str) -> Hero | None:
-    data = await wiki.lookup(ext, title)
+async def _about(ext: httpx.AsyncClient, title: str, resolve_first: bool = False) -> Hero | None:
+    lookup = wiki.resolve_identity if resolve_first else wiki.lookup
+    data = await lookup(ext, title)
     return Hero("entity", data) if data else None
 
 
@@ -249,7 +251,7 @@ def _site_title(ext: httpx.AsyncClient, url: str, core: str):
 
 
 async def _settle_meaning(ext: httpx.AsyncClient, query: Query, hero: Hero | None, results: list[Result],
-                          about: str = "") -> Hero | None:
+                          about: str = "", resolve_first: bool = False) -> Hero | None:
     """Pick the meaning people searching this usually want, and list the others.
 
     Wikipedia's exact title is often the dictionary sense ("Dune" the landform, "Apple" the fruit,
@@ -258,6 +260,7 @@ async def _settle_meaning(ext: httpx.AsyncClient, query: Query, hero: Hero | Non
     website property), otherwise the first Wikipedia article about this name. The meanings left
     over become "Other meanings" chips; `about` (from a chip) pins one and skips the choice.
     """
+    lookup = wiki.resolve_identity if resolve_first else wiki.lookup
     current = hero.data if hero and hero.kind == "entity" else None
     if hero and not current:
         return hero  # an AI model card or similar: not a Wikipedia meaning
@@ -295,7 +298,7 @@ async def _settle_meaning(ext: httpx.AsyncClient, query: Query, hero: Hero | Non
     for title in picks:
         if chosen and title.lower() == chosen["title"].lower():
             break
-        data = await _safe(wiki.lookup(ext, title), "wikipedia")
+        data = await _safe(lookup(ext, title), "wikipedia")
         if (data and data is not _FAILED and _hint_ok(data, hint) and plausible(data)
                 and (not event or title != event or data["kind"] == "race")
                 and data["title"] != (chosen or {}).get("title")):
@@ -317,7 +320,7 @@ async def _settle_meaning(ext: httpx.AsyncClient, query: Query, hero: Hero | Non
                            "official_race": official_race if chosen["kind"] == "race" else ""})
 
 
-async def _ai_model_or_entity(ext: httpx.AsyncClient, query: Query) -> Hero | None:
+async def _ai_model_or_entity(ext: httpx.AsyncClient, query: Query, resolve_first: bool = False) -> Hero | None:
     """AI models match a local Epoch AI catalog first; anything else falls through to Wikipedia."""
     if aimodels.might_name_model(query.text):
         if (cat := await aimodels.ensure(ext)) and (model := aimodels.find(cat, query.text)):
@@ -330,7 +333,7 @@ async def _ai_model_or_entity(ext: httpx.AsyncClient, query: Query) -> Hero | No
                 (listing := modelprices.listing(query.text, aimodels.FILLER)):
             rate = await fx.usd_rate(ext, settings.home_currency)
             return Hero("aimodel", aimodels.unbenchmarked_panel(cat, listing, rate=rate))
-    return await _entity(ext, query) if query.entity_candidate else None
+    return await _entity(ext, query, resolve_first) if query.entity_candidate else None
 
 
 def _product_hero(query: Query, hero: Hero | None, response: SearchResponse, related: list[str]) -> Hero | None:
@@ -397,10 +400,10 @@ _MUSIC_HOSTS = re.compile(r"(^|\.)(genius\.com|azlyrics\.com|open\.spotify\.com|
 
 def _music_evidence(song: dict, results: list[Result]) -> tuple[bool, bool]:
     """(plausible, preferred) for reading a bare title as the song when a film or series shares it.
-    Plausible: a same-named album sits beside the track and there is something to play. Preferred: at
+    Plausible: a playable song with a same-named album or corroborating recording metadata. Preferred: at
     least as many distinct sites in the top ten are about the music as about the screen title (sites,
     not pages: one catalogue listing a series twice is one vote). Web order alone favours the series."""
-    music, screen, album = set(), set(), False
+    music_sites, screen, album = set(), set(), False
     artist = _music_key(song["artist"])
     for result in results[:10]:
         article = wiki.article_title(result.url) or ""
@@ -410,11 +413,12 @@ def _music_evidence(song: dict, results: list[Result]) -> tuple[bool, bool]:
         if "album" in kind or "song" in kind or _MUSIC_HOSTS.search(result.host) or (
                 result.host in ("youtube.com", "youtu.be")
                 and (result.url == song["video_url"] or (artist and artist in _music_key(result.title)))):
-            music.add(result.host)
+            music_sites.add(result.host)
         elif "film" in kind or "series" in kind or _SCREEN_HOSTS.search(result.host):
             screen.add(result.host)
-    plausible = album and bool(song["spotify_id"] or song["video_id"])
-    return plausible, plausible and len(music) >= len(screen)
+    playable = bool(song["spotify_id"] or song["video_id"] or song["apple_path"])
+    plausible = playable and (album or music.strong_evidence(song, results))
+    return plausible, plausible and len(music_sites) >= len(screen)
 
 
 def _music_choice(query: Query, hero: Hero | None, results: list[Result]) -> Hero | None:
@@ -434,17 +438,29 @@ def _music_choice(query: Query, hero: Hero | None, results: list[Result]) -> Her
             chip = {"title": song.data["title"] + " (song)", "desc": song.data["artist"]}
             return Hero("entity", {**current, "others": [chip, *current.get("others", [])][:4]})
         return hero
-    if hero and current.get("music_form") != "album":
-        return hero
-    song = _song_from_results((query.entity_candidate if hint else query.text) or query.text, results)
+    song = _song_from_results(query.text, results)
     if not song or not hero:
         return song or hero
+    if current and current.get("music_form") != "album":
+        if current.get("music_form") == "song":
+            if (_music_key(song.data["title"]) == _music_key(query.text)
+                    and _music_key(clean_title(current["title"])) != _music_key(song.data["title"])
+                    and music.strong_evidence(song.data, results)):
+                return song
+            return hero
+        if (_music_key(query.text) == _music_key(song.data["title"])
+                and music.strong_evidence(song.data, results)):
+            song.data["other"] = current["title"]
+            return song
+        return hero
+    if not current:
+        return hero
     s = song.data
     album_title = current["title"].split(" (", 1)[0]
     artist = _music_key(s["artist"])
     album_source = spotify_from_results([r for r in results if "/album/" in r.url], s["title"], s["artist"], "album")
     if (_music_key(query.text) == _music_key(s["title"]) == _music_key(album_title)
-            and (s["spotify_id"] or s["video_id"])
+            and (s["spotify_id"] or s["video_id"] or s["apple_path"])
             and (album_source or artist in _music_key(current.get("music_artist") or current.get("description", "")))):
         s["album"] = current["title"]
         return song
@@ -458,7 +474,7 @@ HERO_GRACE = 0.016
 
 
 async def build(searx: SearXNG, ext: httpx.AsyncClient, q: str, tab: str, page: int, about: str = "",
-                defer: bool = False, on_hero=None, query: Query | None = None) -> View:
+                defer: bool = False, on_hero=None, query: Query | None = None, on_progress=None) -> View:
     """Build the result list and give the complete card decision one grace window."""
 
     query = query or classify(q, settings.home_currency)
@@ -477,9 +493,9 @@ async def build(searx: SearXNG, ext: httpx.AsyncClient, q: str, tab: str, page: 
         elif query.kind in ("general", "question") and not tidbits.any_panel(settings.tidbits_off):
             pass  # every topic panel is off: no Wikipedia lookup
         elif query.kind in ("general", "question") and about:
-            hero_task = _safe(_about(ext, about), "wikipedia")
+            hero_task = _safe(_about(ext, about, True), "wikipedia")
         elif query.kind in ("general", "question"):
-            hero_task = _safe(_ai_model_or_entity(ext, query), "wikipedia")
+            hero_task = _safe(_ai_model_or_entity(ext, query, True), "wikipedia")
 
     hero_future = asyncio.create_task(hero_task) if hero_task else None
     pending = None
@@ -503,7 +519,7 @@ async def build(searx: SearXNG, ext: httpx.AsyncClient, q: str, tab: str, page: 
                     await asyncio.gather(hero_future, return_exceptions=True)
             elif hero_future:
                 _take_hero(settled, query, await hero_future)
-            await _hero_phase(settled, ext, query, response, about)
+            await _hero_phase(settled, ext, query, response, about, on_progress)
             _drop_hidden(settled, query, response)
             settled.lazy = _lazy(settled, query)
             if on_hero and settled.hero:
@@ -511,7 +527,7 @@ async def build(searx: SearXNG, ext: httpx.AsyncClient, q: str, tab: str, page: 
             return settled
 
         pending = asyncio.create_task(finish())
-        if defer and first_page_all and view.results and (hero_future or query.entity_candidate):
+        if defer and first_page_all and (hero_future or (query.entity_candidate and tidbits.any_panel(settings.tidbits_off))):
             await asyncio.wait([pending], timeout=HERO_GRACE)
             if not pending.done():
                 view.lazy = _lazy(view, query)
@@ -549,7 +565,7 @@ def _take_hero(view: View, query: Query, hero) -> None:
         view.hero = hero
 
 
-async def _hero_phase(view: View, ext: httpx.AsyncClient, query: Query, response: SearchResponse, about: str) -> None:
+async def _hero_phase(view: View, ext: httpx.AsyncClient, query: Query, response: SearchResponse, about: str, on_progress=None) -> None:
     """Everything that decides the page's one hero once the search has answered."""
     if view.hero and view.hero.kind == "song":
         return
@@ -559,7 +575,21 @@ async def _hero_phase(view: View, ext: httpx.AsyncClient, query: Query, response
             and (view.hero is None or view.hero.kind == "entity"):
         if not query.entity_candidate:  # a chip on a longer query: still offer the way back
             query.entity_candidate = about
-        view.hero = _for_game(await _settle_meaning(ext, query, view.hero, response.results, about), query.entity_hint)
+        view.hero = await _settle_meaning(ext, query, view.hero, response.results, about, True)
+        if view.hero and "_resolved" in view.hero.data:
+            identity = view.hero.data
+            # The choice is final. The raw claims can be published as soon as they are formatted,
+            # while referenced names and flags arrive independently.
+            selected = {key: identity[key] for key in ("others", "corrected", "official_race") if key in identity}
+            def publish(data):
+                if on_progress and shown("entity", data):
+                    on_progress({**data, **selected})
+            if shown("entity", identity):
+                data = await _safe(wiki.enrich_identity(ext, identity, publish), "wikipedia")
+                view.hero = Hero("entity", {**data, **selected}) if data and data is not _FAILED else None
+            else:
+                view.hero = None
+        view.hero = _for_game(view.hero, query.entity_hint)
     if query.kind == "general" and query.entity_candidate:
         view.hero = _product_hero(query, view.hero, response, view.related) or view.hero
     if not about and query.kind in ("general", "question"):

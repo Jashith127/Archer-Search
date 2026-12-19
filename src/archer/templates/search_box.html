@@ -1,18 +1,18 @@
 {# Home renders a taller composer: the input row, then a footer row holding whatever the caller
    passes (the mode switch) and the submit button. Results pages keep the single-row bar. #}
-{% macro search_box(q='', tab='all', home=false) %}
-<div class="searchbox{% if home %} searchbox--home{% endif %}" data-searchbox data-suggest-min="{{ suggest_min }}" data-suggest-max="{{ suggest_max_length }}">
-  <form class="searchbar{% if home %} searchbar--home{% endif %}" action="/search" method="get" role="search">
+{% macro search_box(q='', tab='all', home=false, home_ai=false, preview=false) %}
+<div class="searchbox{% if home %} searchbox--home{% endif %}"{% if not preview %} data-searchbox{% endif %} data-suggest-min="{{ suggest_min }}" data-suggest-max="{{ suggest_max_length }}">
+  <form class="searchbar{% if home %} searchbar--home{% endif %}" action="{{ '/ai' if home_ai else '/search' }}" method="get" role="search">
     {% if home %}<div class="searchbar-row">{% endif %}
     {% if not home %}<svg class="searchbar-lead" aria-hidden="true"><use href="#i-search"/></svg>{% endif %}
-    <input name="q" value="{{ q }}" {% if home %}autofocus placeholder="Search the web privately"{% endif %} autocomplete="off" spellcheck="false" aria-label="Search">
+    <input name="q" value="{{ q }}" {% if home %}{{ 'inert' if preview else 'autofocus' }} placeholder="{{ 'Ask Archer anything' if home_ai else 'Search the web privately' }}"{% endif %} autocomplete="off" spellcheck="false" aria-label="{{ 'Ask Archer' if home_ai else 'Search' }}">
     {% if tab != 'all' %}<input type="hidden" name="tab" value="{{ tab }}">{% endif %}
-    <button type="button" class="searchbar-clear" aria-label="Clear search"><svg aria-hidden="true"><use href="#i-x"/></svg></button>
+    <button type="button" class="searchbar-clear" aria-label="Clear search"{% if preview %} hidden{% endif %}><svg aria-hidden="true"><use href="#i-x"/></svg></button>
     {% if home %}
     </div>
     <div class="searchbar-foot">
       {% if caller is defined %}{{ caller() }}{% endif %}
-      <button type="submit" class="searchbar-go"><svg aria-hidden="true"><use href="#i-search"/></svg>Search</button>
+      <button type="submit" class="searchbar-go"{% if preview %} inert{% endif %}><svg aria-hidden="true"><use href="#i-search"/></svg>{{ "Ask" if home_ai else "Search" }}</button>
     </div>
     {% else %}
     {% if caller is defined %}{{ caller() }}{% endif %}

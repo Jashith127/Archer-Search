@@ -1,5 +1,6 @@
 """Ambiguous names: the panel follows what the web results say people mean, with the rest as chips. All mocked."""
 
+from tidbit_test_helper import loaded_search
 import httpx
 import pytest
 from fastapi.testclient import TestClient
@@ -91,29 +92,30 @@ def test_kind_words_become_a_hint():
 
 
 def test_web_results_pick_the_film_over_the_landform(client):
-    html = client.get("/search", params={"q": "dune"}).text
+    html = loaded_search(client, params={"q": "dune"}).text
     assert hero_title(html) == "Dune (2021 film)" and "hero-entity--film" in html
+    assert html.index('class="hero-meanings"') < html.index('</header>', html.index('class="hero-meanings"')) < html.index('class="hero hero-entity entity-tidbit')
     meanings = html.split('class="hero-meanings"')[1].split("</nav>")[0]
     assert "about=Dune&" in meanings.replace('"', "&") and "Hill of loose sand" in meanings
 
 
 def test_redirect_to_archery_loses_to_the_series_people_search_for(client):
-    assert hero_title(client.get("/search", params={"q": "ARCHER"}).text) == "Archer (2009 TV series)"
+    assert hero_title(loaded_search(client, params={"q": "ARCHER"}).text) == "Archer (2009 TV series)"
 
 
 def test_show_hint_finds_the_series_without_web_help(client):
-    html = client.get("/search", params={"q": "archer show"}).text
+    html = loaded_search(client, params={"q": "archer show"}).text
     assert hero_title(html) == "Archer (2009 TV series)" and "hero-entity--tv" in html
 
 
 def test_brand_site_ranked_first_means_the_company(client):
-    html = client.get("/search", params={"q": "apple"}).text
+    html = loaded_search(client, params={"q": "apple"}).text
     assert hero_title(html) == "Apple Inc." and "hero-entity--org" in html
     assert "Edible fruit" in html.split('class="hero-meanings"')[1]
 
 
 def test_a_meaning_chip_pins_that_article(client):
-    html = client.get("/search", params={"q": "dune", "about": "Dune"}).text
+    html = loaded_search(client, params={"q": "dune", "about": "Dune"}).text
     assert hero_title(html) == "Dune"
     assert "about=Dune+%282021+film%29" in html   # and the film is one click away
 
@@ -124,7 +126,7 @@ def test_quick_answer_has_a_centred_label_not_a_badge(client):
             {"engine": "duckduckgo", "answer": "Archer is an American adult animated sitcom created by Adam Reed.",
              "url": "https://en.wikipedia.org/wiki/Archer"}]})
     app.state.searx = SearXNG(httpx.AsyncClient(base_url=settings.searxng_url, transport=httpx.MockTransport(searx)))
-    html = client.get("/search", params={"q": "what does archer mean in tv"}).text
+    html = loaded_search(client, params={"q": "what does archer mean in tv"}).text
     answer = html.split('class="hero hero-answer"')[1].split("</section>")[0]
     assert '<p class="answer-label">Quick answer</p>' in answer and "hero-badge" not in answer
 
@@ -140,7 +142,14 @@ def test_results_go_out_before_a_slow_panel(client):
         return upstream(request)
 
     app.state.ext = httpx.AsyncClient(transport=httpx.MockTransport(slow))
-    html = client.get("/search", params={"q": "dune"}).text
+    initial = client.get("/search", params={"q": "dune"}).text
+    assert initial.endswith("</html>\n")
+    import json, re
+    key = re.search(r'data-tidbit-run="([^"]+)"', initial).group(1)
+    response = client.get("/api/tidbit/" + key)
+    events = [json.loads(line) for line in response.text.splitlines()]
+    assert any(event["event"] == "partial" for event in events)
+    html = initial + next(event["html"] for event in events if event["event"] == "complete")
     main, late = html.split("</main>")
     assert 'data-late-slot="hero"' in main and "Dune (2021 film)" not in main.split('data-late-slot="hero"')[0]
     assert 'data-late="hero"' in late and "2021 film by Denis Villeneuve" in late

@@ -13,7 +13,7 @@ from pathlib import Path
 import uvicorn
 
 import archer.app
-from archer import companion, embed, history
+from archer import ai_routes, companion, embed, history
 from archer.app import app
 from archer.config import Settings, settings
 from archer.settings_service import SettingsService
@@ -23,6 +23,7 @@ env = folder / ".env"
 env.write_text("# Throwaway settings for the companion fixture\n", encoding="utf-8")
 companion.STATE_FILE = folder / "companion.json"
 archer.app.DATA_DIR = folder  # the AI service keeps preferences and spending here
+ai_routes.DATA_DIR = folder    # and a service built on first request reads the same folder
 history.DB_PATH = folder / "history.sqlite3"
 embed.embeddings.folder = folder / "models"
 if sys.platform == "win32":

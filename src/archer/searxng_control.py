@@ -88,19 +88,6 @@ async def snapshot(client: httpx.AsyncClient) -> dict:
     return out
 
 
-def _start() -> bool:
-    if settings.searxng_runtime == "native":
-        return companion._start_native()
-    return companion.start_container(settings.searxng_container)
-
-
-def _stop() -> None:
-    if settings.searxng_runtime == "native":
-        _native().stop()
-    else:
-        companion._docker("stop", settings.searxng_container, timeout=60)
-
-
 async def act(action: str) -> None:
     """start, stop or restart the SearXNG Archer manages. A restart also forgets rate limits."""
     global _busy
@@ -110,13 +97,14 @@ async def act(action: str) -> None:
     if _busy:
         raise ControlError("SearXNG is already " + _busy + ".")
     try:
-        if action in ("stop", "restart"):
-            _busy = "stopping" if action == "stop" else "restarting"
-            await asyncio.to_thread(_stop)
-        if action in ("start", "restart"):
+        if action == "stop":
+            _busy = "stopping"
+            await asyncio.to_thread(companion.stop_managed_searxng)
+        elif action in ("start", "restart"):
             _busy = "starting" if action == "start" else "restarting"
             searxng.reset_limits()
-            if not await asyncio.to_thread(_start):
+            work = companion.start_managed_searxng if action == "start" else companion.restart_managed_searxng
+            if not await asyncio.to_thread(work):
                 lines = log_lines(1)
                 raise ControlError("SearXNG didn't start." + (" " + lines[0] if lines else ""))
     finally:
@@ -200,12 +188,13 @@ def install() -> None:
         local = _native()
         try:
             release = local.install(progress=lambda line: _install.update(line=line[:200]))
-            local.stop()
-            state = local.load_state()
-            state["current"] = release.name
-            local.save_state(state)
-            _install.update(line="Starting SearXNG")
-            companion._start_native()
+            with companion._searxng_actions:
+                local.stop()
+                state = local.load_state()
+                state["current"] = release.name
+                local.save_state(state)
+                _install.update(line="Starting SearXNG")
+                companion.start_managed_searxng()
             _install.update(line="Done")
         except Exception as exc:  # shown in the app; a half-built release is removed by install()
             _install.update(error=str(exc)[:200], line="")

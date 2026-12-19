@@ -10,9 +10,9 @@
 {% set has_about = e.extract or e.facts or cast_chips %}
 
 {% macro about_content() -%}
-{% if e.extract %}<p class="about-text">{{ e.extract }} <a href="{{ e.wiki_url }}">Read more on Wikipedia</a></p>{% endif %}
+{% if e.extract %}<p class="about-text" id="entity-about-text" data-tidbit-ready="extract">{{ e.extract }} <a href="{{ e.wiki_url }}">Read more on Wikipedia</a></p>{% endif %}
 {% if e.facts %}
-<dl class="about-facts">{% for label, value in e.facts %}<div><dt>{{ label }}</dt><dd>{{ value }}</dd></div>{% endfor %}</dl>
+<dl class="about-facts">{% for label, value in e.facts %}<div data-tidbit-ready="metadata:{{ label }}"><dt>{{ label }}</dt><dd>{{ value }}</dd></div>{% endfor %}</dl>
 {% endif %}
 {% if cast_chips %}
 <div class="about-cast">
@@ -22,27 +22,37 @@
 {% endif %}
 {%- endmacro %}
 
-<section class="hero hero-entity hero-entity--{{ e.kind }}{% if e.music_form == 'song' %} song-panel{% endif %}{% if poster %} is-poster{% endif %}{% if not (v.lazy.news or e.watch) or sparse %} no-news{% endif %}{% if e.watch %} has-watch{% if not (tmdb_enabled() and e.watch.tmdb) and e.watch.services|length <= 1 %} watch-compact{% endif %}{% endif %}{% if e.player %} has-player{% endif %}{% if sparse %} is-sparse{% endif %}">
-  <div class="hero-head">
+{% macro about_heading() -%}
+<div class="entity-about-head">
+  <span class="about-label"><svg><use href="#u-info"/></svg>About</span>
+  {% if e.extract %}<button type="button" class="entity-about-toggle" hidden aria-expanded="true" aria-controls="entity-about-text">Show more <svg><use href="#u-chevron"/></svg></button>{% endif %}
+</div>
+{%- endmacro %}
+
+  <header class="hero-head entity-identity">
     <div class="hero-head-main">
       {{ hero_badge(e.badge.icon, e.badge.label, flag=e.flag if show_flag else "") }}
-      <h1 class="hero-title" title="{{ e.title }}">{{ e.title|display_title }}</h1>
-      {% if e.description %}<p class="hero-sub">{{ e.description[:1]|upper }}{{ e.description[1:] }}</p>{% endif %}
+      <h1 class="hero-title" title="{{ e.title }}" data-tidbit-ready="title">{{ e.title|display_title }}</h1>
+      {% if e.description %}<p class="hero-sub" data-tidbit-ready="description">{{ e.description[:1]|upper }}{{ e.description[1:] }}</p>{% endif %}
       {% if e.others or e.song_about %}
       {# Other things this name means; each keeps the search and pins the panel to that article. #}
       <nav class="hero-meanings" aria-label="Other meanings">
         <span class="hero-meanings-label">Other meanings</span>
         {% if e.song_about %}<a class="meaning-chip" href="/search?q={{ v.q|qs }}&amp;about={{ e.song_about|qs }}">Song</a>{% endif %}
-        {% for o in e.others %}<a class="meaning-chip" href="/search?q={{ v.q|qs }}&about={{ o.title|qs }}"{% if o.desc %} title="{{ o.desc }}"{% endif %}>{{ o.title }}{% if o.desc %}<small>{{ o.desc|truncate(34, True, "…") }}</small>{% endif %}</a>{% endfor %}
+        {% for o in e.others %}<a class="meaning-chip" href="/search?q={{ v.q|qs }}&about={{ o.title|qs }}"{% if o.desc %} title="{{ o.desc }}"{% endif %}>{{ o.title }}{% if o.desc %}<small>{{ o.desc }}</small>{% endif %}</a>{% endfor %}
       </nav>
       {% endif %}
     </div>
-    <div class="hero-links">
+  </header>
+
+<section class="hero hero-entity entity-tidbit hero-entity--{{ e.kind }}{% if e.music_form == 'song' %} song-panel{% endif %}{% if poster %} is-poster{% endif %}{% if not (v.lazy.news or e.watch) or sparse %} no-news{% endif %}{% if e.watch %} has-watch{% if not (tmdb_enabled() and e.watch.tmdb) and e.watch.services|length <= 1 %} watch-compact{% endif %}{% endif %}{% if e.player %} has-player{% endif %}{% if sparse %} is-sparse{% endif %}">
+  {% if e.tags or e.links %}
+  <nav class="hero-links" aria-label="External links and topics">
       {% for tag in e.tags %}<a class="tag-chip" href="/search?q={{ tag|qs }}"><svg><use href="#u-tag"/></svg>{{ tag }}</a>{% endfor %}
       {% if e.tags and e.links %}<span class="chip-sep" aria-hidden="true"></span>{% endif %}
       {% for l in e.links %}{{ link_chip(l) }}{% endfor %}
-    </div>
-  </div>
+  </nav>
+  {% endif %}
 
   <div class="hero-grid">
     {% if e.player %}
@@ -92,7 +102,7 @@
       {# Countries lead with the flag, shown whole rather than cropped. #}
       <a class="collage-main collage-flag" href="{{ e.wiki_url }}"><img src="{{ e.flag }}" alt="Flag of {{ e.title }}" referrerpolicy="no-referrer"></a>
       {% elif e.image %}
-      <a class="collage-main" href="{{ e.wiki_url }}"><img src="{{ e.image }}" data-fallback="{{ e.image_fallback }}" alt="{{ e.title }}" referrerpolicy="no-referrer"></a>
+      <a class="collage-main" href="{{ e.wiki_url }}"><img src="{{ e.image }}" data-fallback="{{ e.image_fallback }}" alt="{{ e.title }}" referrerpolicy="no-referrer" data-tidbit-ready="image"></a>
       {% else %}
       <div class="collage-main collage-placeholder"><svg><use href="#u-{{ e.badge.icon }}"/></svg></div>
       {% endif %}
@@ -102,8 +112,8 @@
 
     {% if sparse %}
     {# Right column: the facts that exist as compact rows, then the full About text, scrollable. #}
-    <section class="about-side" aria-label="About {{ e.title }}">
-      <p class="about-label"><svg><use href="#u-info"/></svg>About</p>
+    <section class="about-side" data-entity-about aria-label="About {{ e.title }}">
+      {{ about_heading() }}
       {% if e.tiles %}
       <dl class="readout about-stats">
         {% for t in e.tiles %}
@@ -119,8 +129,9 @@
     <a class="news-card skeleton" data-hero-news="{{ e.title }}" href="#" aria-label="Top story"></a>
     {% endif %}
 
+    {% if e.tiles or v.lazy.weather_at %}
     <div class="tiles">
-      {% for t in (e.tiles[:4] if v.lazy.weather_at else e.tiles) %}{{ fact_tile(t, loop.first) }}{% endfor %}
+      {% for t in e.tiles %}{{ fact_tile(t, loop.first, entity_layout=True) }}{% endfor %}
       {% if v.lazy.weather_at %}
       <div class="tile tile-weather" data-weather-lat="{{ v.lazy.weather_at.lat }}" data-weather-lon="{{ v.lazy.weather_at.lon }}">
         <span class="tile-label"><svg class="tile-icon"><use href="#u-weather"/></svg>Right now</span>
@@ -129,17 +140,14 @@
       {% endif %}
     </div>
     {% endif %}
+    {% endif %}
   </div>
 
   {% if has_about and not sparse %}
-  <details class="about" open>
-    <summary>
-      <span class="about-label"><svg><use href="#u-info"/></svg>About</span>
-      <span class="about-preview">{{ e.extract }}</span>
-      <span class="about-toggle"><span class="about-more">More</span><span class="about-less">Less</span><svg><use href="#u-chevron"/></svg></span>
-    </summary>
+  <section class="about entity-about" data-entity-about aria-label="About {{ e.title }}">
+    {{ about_heading() }}
     <div class="about-body">{{ about_content() }}</div>
-  </details>
+  </section>
   {% endif %}
 
   {% if e.kind == "disease" %}

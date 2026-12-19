@@ -1,13 +1,34 @@
 {% extends "base.html" %}
 {% from "pixel_mark.html" import pixel_mark %}
 {% from "search_box.html" import search_box %}
-{% block body_class %}home{% endblock %}
+{% block title %}{{ "Archer Home preview" if home_preview else "Archer" }}{% endblock %}
+{% block body_class %}home{% if home_preview %} home-preview{% endif %}{% if home_prefs.mode == "ai" %} home-ai{% endif %}{% endblock %}
+{% macro shortcut_tile(s) -%}
+<div class="home-shortcut" data-shortcut data-shortcut-name="{{ s.name }}" data-shortcut-url="{{ s.url }}">
+  {% if home_preview %}<span class="home-shortcut-link home-settings">{% else %}<a class="home-shortcut-link home-settings" href="{{ s.url }}" aria-label="{{ s.name }}" title="{{ s.name }}">{% endif %}
+    <span class="home-shortcut-icon" style="--h: {{ s.hue }}" data-shortcut-icon>
+      <span class="home-shortcut-mark" aria-hidden="true">{% for lit in s.dots %}<i{% if lit %} class="is-lit"{% endif %}></i>{% endfor %}</span>
+      <img src="/api/favicon/{{ s.host }}" alt="" decoding="async" data-shortcut-img>
+    </span>
+  {% if home_preview %}</span>{% else %}</a>{% endif %}
+</div>
+{%- endmacro %}
 {% block body %}
-<canvas class="home-field" aria-hidden="true"></canvas>
+<script type="application/json" id="home-preferences">{{ home_prefs|tojson }}</script>
+<div class="home-wallpaper" aria-hidden="true" hidden>
+  <img alt="" hidden>
+  <canvas hidden></canvas>
+</div>
+<canvas class="home-field" aria-hidden="true"{% if not home_prefs.animation %} hidden{% endif %}></canvas>
 <div class="home-glow" aria-hidden="true"></div>
 
-<header class="home-top">
+<header class="home-top"{% if home_preview %} inert{% endif %}>
   <nav class="home-top-actions" aria-label="Archer">
+    {% if home_shortcuts %}
+    <div class="home-shortcuts" data-shortcuts role="group" aria-label="Shortcuts">
+      {% for s in home_shortcuts %}{{ shortcut_tile(s) }}{% endfor %}
+    </div>
+    {% endif %}
     <a class="home-settings home-history" href="/history" aria-label="History" title="History">
       <svg aria-hidden="true"><use href="#u-clock"/></svg>
     </a>
@@ -18,11 +39,11 @@
 </header>
 
 <main class="home-main" data-csrf="{{ csrf }}" data-home data-ai-ready="{{ 'true' if ai_ready else 'false' }}">
-  {{ pixel_mark(56, "home-mark") }}
-  <h1 class="home-greeting"><span data-home-greeting>Hello.</span> <span class="home-greeting-ask">What are you looking for?</span></h1>
+  <div class="home-logo"{% if not home_prefs.logo %} hidden{% endif %}>{{ pixel_mark(56, "home-mark") }}</div>
+  <h1 class="home-greeting"{% if not home_prefs.greeting %} hidden{% endif %}><span data-home-greeting>{{ home_prefs.headline or "Hello." }}</span> <span class="home-greeting-ask">{{ home_prefs.subtitle or "What are you looking for?" }}</span></h1>
 
-  {% call search_box(home=true) %}
-  <div class="home-modes" role="radiogroup" aria-label="Search mode">
+  {% call search_box(home=true, home_ai=home_prefs.mode == "ai", preview=home_preview) %}
+  <div class="home-modes" role="radiogroup" aria-label="Search mode"{% if home_prefs.mode != "both" %} hidden{% endif %}>
     <span class="home-modes-thumb" aria-hidden="true"></span>
     <button type="button" class="home-mode is-active" role="radio" aria-checked="true" data-home-mode="search">
       Search
@@ -31,18 +52,9 @@
       AI Mode
     </button>
   </div>
-  {% endcall %}
-
   {% if not ai_ready %}
-  <p class="home-hint" data-home-hint data-hint-for="ai" hidden>AI Mode needs an API key · <a href="/app#ai">Add one in Settings</a></p>
+  <p class="home-hint" data-home-hint data-hint-for="ai"{% if home_preview %} inert{% endif %} hidden>AI Mode needs an API key <a href="/app#ai">Add one</a></p>
   {% endif %}
-
-  <div class="home-try" aria-label="Try">
-    <div class="home-try-row" data-hint-for="ai" hidden>
-      <button type="button" class="home-chip" data-home-try="How do mRNA vaccines train the immune system?"><svg aria-hidden="true"><use href="#u-sparkle"/></svg>How do mRNA vaccines work?</button>
-      <button type="button" class="home-chip" data-home-try="Plan a relaxed 3-day trip to Kyoto in autumn"><svg aria-hidden="true"><use href="#u-sparkle"/></svg>Plan 3 days in Kyoto</button>
-      <button type="button" class="home-chip" data-home-try="Compare the best budget phones of this year"><svg aria-hidden="true"><use href="#u-sparkle"/></svg>Best budget phones this year</button>
-    </div>
-  </div>
+  {% endcall %}
 </main>
 {% endblock %}

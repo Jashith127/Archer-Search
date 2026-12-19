@@ -26,7 +26,8 @@
   {% endif %}
 
   {% if v.pending %}
-  <div data-late-slot="hero" hidden></div>
+  {% include "tidbit_skeleton.html" %}
+  {% if ai.snapshot %}{% include "ai_panel.html" %}{% endif %}
   {% else %}
   {% include "search_hero.html" %}
   {% endif %}

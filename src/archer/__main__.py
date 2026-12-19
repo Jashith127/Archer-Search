@@ -123,7 +123,7 @@ def _manages_native_searxng() -> bool:
 
 
 def _run_tray(server: "uvicorn.Server", thread: threading.Thread, restart: threading.Event,
-              notify: bool, docker_boot: threading.Thread | None = None) -> bool:
+              notify: bool, docker_boot: threading.Event | None = None) -> bool:
     """Show the tray icon at once, while the server is still importing; returns False if it never started."""
     import pystray
 
@@ -156,7 +156,7 @@ def _run_tray(server: "uvicorn.Server", thread: threading.Thread, restart: threa
         if docker["state"] == "running":
             docker_job("stopping", companion.stop_docker)
         else:
-            docker_job("starting", lambda: companion.start_container(settings.searxng_container))
+            docker_job("starting", companion.start_managed_searxng)
 
     def toggle_autostart(icon, item):
         autostart.set_enabled(not autostart.enabled())
@@ -202,7 +202,7 @@ def _run_tray(server: "uvicorn.Server", thread: threading.Thread, restart: threa
         threading.Thread(target=boot, daemon=True).start()
         if show_docker:
             # Follow the start main() began, or just learn whether the engine is up.
-            docker_job("starting" if docker_boot else "", docker_boot.join if docker_boot else lambda: None)
+            docker_job("starting" if docker_boot else "", docker_boot.wait if docker_boot else lambda: None)
 
     menu = pystray.Menu(
         pystray.MenuItem("Open Archer", lambda: _show(_companion_url()), default=True),
@@ -260,16 +260,16 @@ def main() -> None:
             pass
     from archer import companion
     docker_boot = None
-    if _manages_docker() and settings.searxng_autostart:
+    docker_shutdown = threading.Event()
+    if _manages_docker():
         from archer import autostart
         # Archer starts Docker hidden; Docker's own sign-in entry would open its dashboard too.
-        companion.quiet_docker_desktop(take_over_autostart=sys.platform == "win32" and autostart.enabled())
-        # In the background: Docker can take a while, and the fallback covers searches meanwhile.
-        docker_boot = threading.Thread(target=companion.start_container, args=(settings.searxng_container,), daemon=True)
-        docker_boot.start()
-    elif _manages_native_searxng() and settings.searxng_autostart:
-        # In the background for the same reason: the first search can fall back meanwhile.
-        threading.Thread(target=companion.searxng_start, daemon=True).start()
+        if settings.searxng_autostart:
+            companion.quiet_docker_desktop(take_over_autostart=sys.platform == "win32" and autostart.enabled())
+        # The watchdog owns startup and recovery; neither blocks the search server.
+        docker_boot = threading.Event()
+    threading.Thread(target=companion.watch_searxng, args=(docker_shutdown, docker_boot or threading.Event()),
+                     name="searxng-watchdog", daemon=True).start()
 
     import uvicorn
     # Search URLs contain private queries; do not write them into the tray app's log.
@@ -287,6 +287,7 @@ def main() -> None:
             server.should_exit = True
             from archer.window import close_window
             close_window(settings.port)
+        docker_shutdown.set()
         companion.searxng_shutdown()
     else:
         restart = threading.Event()
@@ -295,6 +296,7 @@ def main() -> None:
             _fail()
         thread.join(timeout=5)
         # Before relaunching, so the new process can take SearXNG's port.
+        docker_shutdown.set()
         companion.searxng_shutdown()
         if restart.is_set():
             # A fresh process re-reads .env, including a new port or address.

@@ -2,20 +2,23 @@
 // Everything is built with DOM APIs + textContent; no HTML from the network is injected.
 "use strict";
 
-// A knowledge panel that arrived after the results (templates/search_late.html) moves into the
-// place the results left for it, before any other code here looks at the page: the panel on top, the
-// works, images and news rows where a fast search draws them. Always the same place, so the page looks
-// the same however the panel raced the results. If the reader has scrolled, the browser's scroll
-// anchoring (overflow-anchor) keeps what they're reading still while the panel goes in above it.
-for (const late of document.querySelectorAll("[data-late]")) {
-  const slot = document.querySelector(`[data-late-slot="${late.dataset.late}"]`);
-  if (slot) {
-    if (late.dataset.late === "hero" && !window.scrollY) late.firstElementChild?.classList.add("late-arrival");
-    slot.replaceWith(...late.childNodes);
-  }
-  late.remove();
+// Widget initializers are shared by the first document and asynchronously inserted tidbits.
+// Each initializer owns a WeakSet, so existing results and controls are never wired twice.
+const tidbitMounts = [];
+function mountEach(selector, initialize) {
+  const seen = new WeakSet();
+  const mount = (root = document) => {
+    const nodes = [...(root.matches?.(selector) ? [root] : []), ...root.querySelectorAll(selector)]
+      .filter(node => !seen.has(node));
+    for (const node of nodes) seen.add(node);
+    if (nodes.length) initialize(nodes);
+  };
+  tidbitMounts.push(mount);
+  mount();
 }
-document.querySelectorAll("[data-late-slot]").forEach(slot => slot.remove());  // nothing came for these
+function mountTidbitWidgets(root = document) {
+  for (const mount of tidbitMounts) mount(root);
+}
 
 // What Archer adds about a search (its AI offer and Balanced answer, pages found before) is not a search
 // result, so on a wide window it leaves the results column for a rail on the right edge. Narrower, or in
@@ -50,16 +53,19 @@ document.querySelectorAll("[data-late-slot]").forEach(slot => slot.remove());  /
 }
 
 // Cast and filmography grids are long, so they follow the first three web results.
-const webResults = document.querySelectorAll(".results > .result");
-if (webResults.length) {
+function placeScreenGrids() {
+  const webResults = document.querySelectorAll(".results > .result");
   const grids = document.querySelectorAll("main > section.screen");
+  if (!webResults.length || !grids.length) return;
   if (webResults[3]) webResults[3].before(...grids);
   else webResults[webResults.length - 1].after(...grids);
 }
+placeScreenGrids();
 
 // A tall information card opens compact so the web links are on the first screen (the height
 // limit is in archer.css). Its button shows only while something is actually cut off.
-for (const card of document.querySelectorAll("main > :is(.hero-entity, .hero-product, .hero-aimodel):not(.hero-song, .song-panel)")) {
+mountEach("main > :is(.hero-entity, .hero-product, .hero-aimodel):not(.hero-song, .song-panel, .entity-tidbit)", nodes => {
+for (const card of nodes) {
   const toggle = document.createElement("button");
   toggle.type = "button";
   toggle.className = "card-toggle";
@@ -112,6 +118,7 @@ for (const card of document.querySelectorAll("main > :is(.hero-entity, .hero-pro
   card.addEventListener("load", later, true);
   update();
 }
+});
 
 // AI uses the existing search page; only an authorized POST can begin generation.
 // One panel serves both levels: Balanced renders a single answer card in the results column,
@@ -985,7 +992,10 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   find("[data-ai-begin]").addEventListener("click", () => start("research"));
   // Suggested questions (the product panel, AI Mode's welcome) open research on that exact question.
-  document.querySelectorAll("[data-ai-question]").forEach(button => button.addEventListener("click", () => start("research", { question: button.dataset.aiQuestion })));
+  document.addEventListener("click", event => {
+    const button = event.target.closest("[data-ai-question]");
+    if (button) start("research", { question: button.dataset.aiQuestion });
+  });
   document.addEventListener("keydown", event => {
     // "/" jumps to the composer in AI Mode, as it jumps to the search box elsewhere.
     if (event.key === "/" && isFull() && !followup.hidden && !/input|textarea|select/i.test(document.activeElement.tagName) && !document.activeElement.isContentEditable) {
@@ -1040,22 +1050,33 @@ document.addEventListener("DOMContentLoaded", () => {
     try { autostart = sessionStorage.getItem("archer-ai-autostart"); sessionStorage.removeItem("archer-ai-autostart"); } catch {}
     if (autostart && autostart.trim() === (root.dataset.query || "").trim()) start("research");
     else restore();
-  } else if (defaultMode === "balanced" && root.dataset.eligible === "true" && consent && configured) {
+  } else if (defaultMode === "balanced" && consent && configured) {
     // Paid only once the results are actually in front of you: not in a background tab, and not
     // when you click a result straight away (leaving the page cancels the pending start).
     let timer = 0;
     const arm = () => {
       clearTimeout(timer);
-      if (document.visibilityState !== "visible") return;
+      if (document.visibilityState !== "visible" || root.hasAttribute("data-tidbit-pending") || root.dataset.eligible !== "true") return;
       timer = setTimeout(() => {
         document.removeEventListener("visibilitychange", arm);
         if (!busy && !answered() && document.visibilityState === "visible") start("compact", { automatic: true });
       }, 700);
     };
     document.addEventListener("visibilitychange", arm);
+    root.addEventListener("tidbit-ready", arm, { once: true });
     addEventListener("pagehide", () => clearTimeout(timer));
     arm();
   } else updatePrompt();
+  root.addEventListener("tidbit-evidence", event => {
+    const data = event.detail;
+    root.removeAttribute("data-tidbit-pending");
+    if (!busy && !answered() && data.snapshot) {
+      root.dataset.snapshot = data.snapshot;
+      root.dataset.eligible = String(data.eligible);
+      renderSources(data.sources || []);
+    }
+    root.dispatchEvent(new Event("tidbit-ready"));
+  });
   // The bar shows the mode the next search will use: a remembered Balanced is armed from the start.
   if (!isFull() && defaultMode === "balanced" && consent && configured && !busy && !answered()) mode("balanced");
   // Balanced chosen on a media tab comes here (workspace.js) and runs once, for this query only.
@@ -1124,7 +1145,7 @@ function wireFavicon(imgEl) {
   if (imgEl.complete) { imgEl.naturalWidth ? ok() : imgEl.remove(); }
   else { imgEl.addEventListener("load", ok); imgEl.addEventListener("error", () => imgEl.remove()); }
 }
-$$(".badge-icon").forEach(wireFavicon);
+mountEach(".badge-icon", nodes => nodes.forEach(wireFavicon));
 
 // ------------------------------------------------ rate-limit banner
 // Shown on every results page until dismissed; the dismissal covers this set of engines only, so a new
@@ -1545,7 +1566,7 @@ if (topBar) {
     if (down) intent(down * 120);
     else if (up) intent(-120);
   });
-  addEventListener("pointerdown", (e) => { dragging = e.clientX >= document.documentElement.clientWidth || !!e.target.closest?.(".page-scroll"); });
+  addEventListener("pointerdown", (e) => { dragging = e.clientX >= document.documentElement.clientWidth || !!e.target.closest?.(".a-scroll, .page-scroll"); });
   addEventListener("pointerup", () => { dragging = false; });
   addEventListener("scroll", () => {
     const y = Math.max(scrollY, 0), dy = y - last;
@@ -1608,9 +1629,10 @@ function scroller(row) {
   new MutationObserver(update).observe(row, { childList: true });
   update();
 }
-for (const row of $$(".strip-row")) scroller(row);
+mountEach(".strip-row", nodes => nodes.forEach(scroller));
 
-for (const section of $$("[data-lazy]")) {
+mountEach("[data-lazy]", nodes => {
+for (const section of nodes) {
   const kind = section.dataset.lazy;
   strip(kind, section.dataset.q).then((items) => {
     items = items.filter((i) => isHttp(i.url) && (kind === "news" || i.thumb));
@@ -1619,6 +1641,7 @@ for (const section of $$("[data-lazy]")) {
     $(".strip-row", section).replaceChildren(...items.slice(0, kind === "images" ? 16 : 10).map((i) => card(kind, i)));
   });
 }
+});
 
 // ---------------------------------------------------- product panel
 // Gallery, tabs and "show all"; then /api/product adds listings and reviews from a price search and a
@@ -1901,7 +1924,7 @@ function productPanel(panel) {
     videos.hidden = false;
   });
 }
-$$("[data-product]").forEach(productPanel);
+mountEach("[data-product]", nodes => nodes.forEach(productPanel));
 
 // ------------------------------------------------ video game panel
 const wholePicture = (pic) => pic.classList.toggle("is-whole", /\.svg(\?|$)/i.test(pic.src) || pic.naturalWidth < pic.naturalHeight * 1.3);
@@ -2052,7 +2075,7 @@ function gamePanel(panel) {
     }
   });
 }
-$$("[data-game]").forEach(gamePanel);
+mountEach("[data-game]", nodes => nodes.forEach(gamePanel));
 
 // ------------------------------------------------- Formula One and circuits
 // Driver, team, Grand Prix and circuit panels. The page arrives with skeletons of the right size; the
@@ -2885,9 +2908,9 @@ function circuitPanel(panel) {
   });
 }
 
-$$("[data-f1]").forEach(f1Panel);
-$$("[data-f1-gp]").forEach(gpPanel);
-$$("[data-f1-circuit]").forEach(circuitPanel);
+mountEach("[data-f1]", nodes => nodes.forEach(f1Panel));
+mountEach("[data-f1-gp]", nodes => nodes.forEach(gpPanel));
+mountEach("[data-f1-circuit]", nodes => nodes.forEach(circuitPanel));
 
 // The championship itself ("Formula One"): the table as it stands, the constructors, the next round with
 // its circuit, the last round's podium and the season as a strip, laid out as a bento. Every tile reuses a
@@ -2970,7 +2993,7 @@ function seriesPanel(panel) {
   });
 }
 
-$$("[data-f1-series]").forEach(seriesPanel);
+mountEach("[data-f1-series]", nodes => nodes.forEach(seriesPanel));
 
 
 // ------------------------------------------------- clubs and leagues
@@ -3324,8 +3347,8 @@ function leaguePanel(panel) {
   });
 }
 
-$$("[data-club]").forEach(clubPanel);
-$$("[data-league]").forEach(leaguePanel);
+mountEach("[data-club]", nodes => nodes.forEach(clubPanel));
+mountEach("[data-league]", nodes => nodes.forEach(leaguePanel));
 
 // ------------------------------------------------- Valorant
 // Valorant teams and players from VLR.gg. The game's look rather than the house one: cut corners, the
@@ -3600,7 +3623,7 @@ function valPanel(panel) {
   });
 }
 
-$$("[data-val]").forEach(valPanel);
+mountEach("[data-val]", nodes => nodes.forEach(valPanel));
 
 // ------------------------------------------------- VCT seasons
 // "vct 2026": the season's events behind a closed picker that names the one on show, and that event drawn
@@ -3762,7 +3785,7 @@ function vctPanel(panel) {
   });
 }
 
-$$("[data-vct]").forEach(vctPanel);
+mountEach("[data-vct]", nodes => nodes.forEach(vctPanel));
 
 // ------------------------------------------------- esports in other games (Liquipedia)
 function esPanel(panel) {
@@ -3805,22 +3828,26 @@ function esPanel(panel) {
   });
 }
 
-$$("[data-es]").forEach(esPanel);
-$$("[data-compact]").forEach(compactPanel);
+mountEach("[data-es]", nodes => nodes.forEach(esPanel));
+mountEach("[data-compact]", nodes => nodes.forEach(compactPanel));
 
-for (const shot of $$(".sp-crest, .val-shot, .es-shot")) {
+mountEach(".sp-crest, .val-shot, .es-shot", nodes => {
+for (const shot of nodes) {
   shot.addEventListener("error", () => {
     if (shot.dataset.fallback && shot.src !== shot.dataset.fallback) shot.src = shot.dataset.fallback;
   });
 }
+});
 
 // The stage shows its picture whole rather than cropped, so nothing needs re-fitting when it lands; a
 // dead original falls back to the thumbnail Wikipedia also offered.
-for (const shot of $$(".ms-shot, .f1-shot")) {
+mountEach(".ms-shot, .f1-shot", nodes => {
+for (const shot of nodes) {
   shot.addEventListener("error", () => {
     if (shot.dataset.fallback && shot.src !== shot.dataset.fallback) shot.src = shot.dataset.fallback;
   });
 }
+});
 
 // Tile rows that always fill: the column count keeps a tile near the width it reads best at, and the
 // last row's tiles share that row between them, so a card never ends on a hole or a ragged edge.
@@ -3881,7 +3908,7 @@ function balanceBento(grid, min = 160) {
   new ResizeObserver(fit).observe(grid);
   fit();
 }
-$$(".gm-tiles").forEach((grid) => balanceBento(grid));
+mountEach(".gm-tiles", nodes => nodes.forEach(grid => balanceBento(grid)));
 
 // Load the first candidate image that actually decodes; null if none do.
 function firstLoading(candidates) {
@@ -3981,7 +4008,8 @@ function focalPoint(image, axis, visible, faces) {
 }
 
 // ------------------------------------------------- entity hero: collage
-for (const collage of $$("[data-collage-q]")) {
+mountEach("[data-collage-q]", nodes => {
+for (const collage of nodes) {
   const main = $(".collage-main", collage);
   const mainImage = $("img", main);
   if (mainImage && !collage.classList.contains("is-logo") && !main.classList.contains("collage-flag")) focusCrop(mainImage, { faces: !collage.closest(".is-poster") });
@@ -4032,9 +4060,11 @@ for (const collage of $$("[data-collage-q]")) {
     side.style.gridTemplateRows = `repeat(${picked.length}, 1fr)`;
   });
 }
+});
 
 // ---------------------------------------------- entity hero: top story
-for (const slot of $$("[data-hero-news]")) {
+mountEach("[data-hero-news]", nodes => {
+for (const slot of nodes) {
   const hero = slot.closest(".hero-entity");
   strip("news", slot.dataset.heroNews).then(async (items) => {
     items = items.filter((i) => isHttp(i.url));
@@ -4065,9 +4095,11 @@ for (const slot of $$("[data-hero-news]")) {
     slot.replaceWith(list);
   });
 }
+});
 
 // ------------------------------------------ works (movies / books / albums)
-for (const section of $$("[data-works-qid]")) {
+mountEach("[data-works-qid]", nodes => {
+for (const section of nodes) {
   const { worksQid, worksRole } = section.dataset;
   getJSON(`/api/works?qid=${encodeURIComponent(worksQid)}&role=${encodeURIComponent(worksRole)}`).then((items) => {
     if (!items.length) return section.remove();
@@ -4077,6 +4109,7 @@ for (const section of $$("[data-works-qid]")) {
         el("span", { class: "work-meta", text: [w.year, w.type].filter(Boolean).join(" · ") }))));
   });
 }
+});
 
 // ---------------------------------- screen sections: filmography + cast
 // Both grids show one row, however many columns fit, until "Show all" opens the rest.
@@ -4121,7 +4154,8 @@ function personCard(p, sub) {
     sub ? el("span", { class: "person-role", text: sub }) : null);
 }
 
-for (const section of $$("[data-cast-qid]")) {
+mountEach("[data-cast-qid]", nodes => {
+for (const section of nodes) {
   const { castQid, castMedia, castTmdb } = section.dataset;
   const grid = $("[data-people]", section), crewRow = $("[data-crew]", section);
   getJSON(`/api/cast?qid=${encodeURIComponent(castQid)}&media=${encodeURIComponent(castMedia)}&tmdb=${encodeURIComponent(castTmdb)}`).then((data) => {
@@ -4159,6 +4193,7 @@ for (const section of $$("[data-cast-qid]")) {
       : "Credits from Wikidata · photos from Wikipedia";
   });
 }
+});
 
 function posterCard(w) {
   const art = el("span", { class: "poster-art is-empty" }, el("span", { class: "poster-fallback", text: w.title }));
@@ -4173,7 +4208,8 @@ function posterCard(w) {
     w.role ? el("span", { class: "poster-role", text: w.role }) : null);
 }
 
-for (const section of $$("[data-films-qid]")) {
+mountEach("[data-films-qid]", nodes => {
+for (const section of nodes) {
   const { filmsQid, filmsTmdb } = section.dataset;
   const grid = $("[data-films-grid]", section), controls = $("[data-films-controls]", section);
   getJSON(`/api/filmography?qid=${encodeURIComponent(filmsQid)}&tmdb=${encodeURIComponent(filmsTmdb)}`).then((data) => {
@@ -4213,9 +4249,11 @@ for (const section of $$("[data-films-qid]")) {
     render();
   });
 }
+});
 
 // --------------------------------------- place tiles: live weather chip
-for (const tile of $$("[data-weather-lat]")) {
+mountEach("[data-weather-lat]", nodes => {
+for (const tile of nodes) {
   const { weatherLat, weatherLon } = tile.dataset;
   getJSON(`/api/weather?lat=${weatherLat}&lon=${weatherLon}`).then((w) => {
     if (w == null || w.temp == null) return tile.remove();
@@ -4224,6 +4262,7 @@ for (const tile of $$("[data-weather-lat]")) {
     $(".tile-sub", tile).textContent = w.time ? `${w.time.time} local · ${w.time.diff}` : "";
   });
 }
+});
 
 // ------------------------------------------------------- related searches
 for (const section of $$("[data-related-q]")) {
@@ -4248,7 +4287,8 @@ function tick() {
     node.textContent = new Intl.DateTimeFormat("en-GB", { timeZone: node.dataset.clockDateTz, weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(new Date());
   }
 }
-if ($("[data-clock-tz]")) { tick(); setInterval(tick, 1000); }
+let clockTimer;
+mountEach("[data-clock-tz]", () => { tick(); if (!clockTimer) clockTimer = setInterval(tick, 1000); });
 
 // ---------------------------------------------------------- converters
 const fmt = (n) => (Number.isFinite(n) ? Number(n.toPrecision(10)).toLocaleString("en-US", { maximumFractionDigits: 6 }) : "");
@@ -4256,7 +4296,8 @@ const TEMP = {
   toK: { "°C": (v) => v + 273.15, "°F": (v) => (v - 32) * 5 / 9 + 273.15, K: (v) => v },
   fromK: { "°C": (v) => v - 273.15, "°F": (v) => (v - 273.15) * 9 / 5 + 32, K: (v) => v },
 };
-for (const hero of $$("[data-converter]")) {
+mountEach("[data-converter]", nodes => {
+for (const hero of nodes) {
   const input = $("[data-in]", hero), output = $("[data-out]", hero), text = $("[data-out-text]", hero);
   const { converter, rate, from, to } = hero.dataset;
   const forward = (v) => converter === "temp" ? TEMP.fromK[to](TEMP.toK[from](v)) : v * Number(rate);
@@ -4272,6 +4313,7 @@ for (const hero of $$("[data-converter]")) {
     text.textContent = fmt(parseFloat(output.value));
   });
 }
+});
 
 // ------------------------------------------- AI model chart: show / hide marks
 // Each key row toggles its model's mark; "All other results" toggles the background dots.
@@ -4343,11 +4385,14 @@ function syncAmFilter(panel) {
   placeAmLabels(svg);
   drawAmFrontier(svg);
 }
-for (const box of $$("[data-am-toggle]")) {
+mountEach("[data-am-toggle]", nodes => {
+for (const box of nodes) {
   box.addEventListener("change", () => { setAmToggle(box, box.checked); syncAmFilter(box.closest("[role=tabpanel]")); });
 }
+});
 // "Show all" brings every model back; "Only …" keeps the searched model and hides the rest.
-for (const button of $$("[data-am-show]")) {
+mountEach("[data-am-show]", nodes => {
+for (const button of nodes) {
   button.addEventListener("click", () => {
     const panel = button.closest("[role=tabpanel]");
     for (const box of $$("[data-am-toggle]", panel)) {
@@ -4356,6 +4401,7 @@ for (const button of $$("[data-am-show]")) {
     syncAmFilter(panel);
   });
 }
+});
 // The menu closes on a click elsewhere or Escape, like any dropdown.
 document.addEventListener("click", (event) => {
   for (const menu of $$("[data-am-filter][open]")) if (!menu.contains(event.target)) menu.open = false;
@@ -4366,7 +4412,8 @@ document.addEventListener("keydown", (event) => {
 });
 
 // ------------------------------------------- AI model chart: sortable model table
-for (const table of $$("[data-am-table]")) {
+mountEach("[data-am-table]", nodes => {
+for (const table of nodes) {
   const body = $("tbody", table);
   for (const head of $$("[data-am-sort]", table)) {
     head.addEventListener("click", () => {
@@ -4387,11 +4434,13 @@ for (const table of $$("[data-am-table]")) {
     });
   }
 }
+});
 
 // ------------------------------------------- AI model card: prices in the home currency
 // Prices arrive in US dollars (data-money) and show in the home currency when a rate is known.
 // aimodels.money is the server-side twin of fmtMoney.
-for (const card of $$("[data-am-card]")) {
+mountEach("[data-am-card]", nodes => {
+for (const card of nodes) {
   const current = card.dataset.fxCode ? { code: card.dataset.fxCode, symbol: card.dataset.fxSymbol, rate: +card.dataset.fxRate }
     : { code: "USD", symbol: "$", rate: 1 };
   const fmtMoney = (usd, cur) => {
@@ -4432,9 +4481,11 @@ for (const card of $$("[data-am-card]")) {
   }
   for (const svg of $$("[data-am-plot][data-lx0]", card)) relabelAxis(svg);
 }
+});
 
 // ------------------------------------------------------- AI model chart tabs
-for (const chart of $$("[data-am-tabs]")) {
+mountEach("[data-am-tabs]", nodes => {
+for (const chart of nodes) {
   const tabs = $$("[role=tab]", chart);
   const select = (tab) => {
     for (const t of tabs) {
@@ -4458,6 +4509,7 @@ for (const chart of $$("[data-am-tabs]")) {
     });
   });
 }
+});
 
 // --------------------------------------------------------------- random
 function randInt(min, max) {
@@ -4466,7 +4518,8 @@ function randInt(min, max) {
   crypto.getRandomValues(buf);
   return min + (buf[0] % span);
 }
-for (const hero of $$("[data-random]")) {
+mountEach("[data-random]", nodes => {
+for (const hero of nodes) {
   const out = $("[data-random-out]", hero), die = $("[data-die]", hero), coin = $("[data-coin]", hero);
   const { random, min, max } = hero.dataset;
   const pick = () => (random === "coin" ? randInt(0, 1) : randInt(Number(min), Number(max)));
@@ -4491,9 +4544,11 @@ for (const hero of $$("[data-random]")) {
   show(pick());
   $("[data-random-again]", hero).addEventListener("click", roll);
 }
+});
 
 // ------------------------------------------------------- places (lazy)
-for (const hero of $$("[data-places-cat]")) {
+mountEach("[data-places-cat]", nodes => {
+for (const hero of nodes) {
   const { placesCat, placesArea, placesNear } = hero.dataset;
   const grid = $("[data-places-grid]", hero), status = $("[data-places-status]", hero);
   const url = `/api/places?cat=${encodeURIComponent(placesCat)}&area=${encodeURIComponent(placesArea)}&near=${placesNear === "1"}`;
@@ -4533,6 +4588,7 @@ for (const hero of $$("[data-places-cat]")) {
     }));
   });
 }
+});
 
 // ---------------------------------------------------- timer + stopwatch
 function beep(ctx, freq = 880, length = 0.12, when = 0) {
@@ -4547,7 +4603,8 @@ function beep(ctx, freq = 880, length = 0.12, when = 0) {
 const pad = (n) => String(Math.floor(n)).padStart(2, "0");
 const clockText = (s) => (s >= 3600 ? `${pad(s / 3600)}:` : "") + `${pad((s % 3600) / 60)}:${pad(s % 60)}`;
 
-for (const hero of $$("[data-timer]")) {
+mountEach("[data-timer]", nodes => {
+for (const hero of nodes) {
   const display = $("[data-timer-display]", hero), startBtn = $("[data-timer-start]", hero), bar = $("[data-timer-bar]", hero);
   let mode = hero.dataset.timer, preset = Number(hero.dataset.seconds) || 300;
   let running = false, started = 0, banked = 0, raf = 0, audio = null;
@@ -4582,9 +4639,11 @@ for (const hero of $$("[data-timer]")) {
   for (const b of $$("[data-timer-mode]", hero)) b.addEventListener("click", () => { mode = b.dataset.timerMode; sync(); reset(); });
   sync(); render();
 }
+});
 
 // ------------------------------------------------------------- metronome
-for (const hero of $$("[data-metronome]")) {
+mountEach("[data-metronome]", nodes => {
+for (const hero of nodes) {
   const slider = $("[data-bpm-in]", hero), out = $("[data-bpm-out]", hero), toggle = $("[data-metronome-toggle]", hero);
   const dots = $$(".beats span", hero);
   let bpm = Number(hero.dataset.bpm), ctx = null, timer = 0, beat = 0, next = 0;
@@ -4606,6 +4665,7 @@ for (const hero of $$("[data-metronome]")) {
   slider.addEventListener("input", () => set(Number(slider.value)));
   for (const b of $$("[data-bpm-step]", hero)) b.addEventListener("click", () => set(bpm + Number(b.dataset.bpmStep)));
 }
+});
 
 // ------------------------------------------------- EMI / BMI / tip calculators
 const money = (n) => (Number.isFinite(n) ? n.toLocaleString("en-IN", { maximumFractionDigits: 0 }) : "—");
@@ -4628,7 +4688,8 @@ const FINANCE = {
     return { tipAmount: money(tipAmount), total: money(total), each: money(total / Math.max(people, 1)) };
   },
 };
-for (const hero of $$("[data-finance]")) {
+mountEach("[data-finance]", nodes => {
+for (const hero of nodes) {
   const calc = FINANCE[hero.dataset.finance];
   const update = () => {
     const values = Object.fromEntries($$("[data-fin]", hero).map((i) => [i.dataset.fin, parseFloat(i.value) || 0]));
@@ -4644,6 +4705,7 @@ for (const hero of $$("[data-finance]")) {
   hero.addEventListener("input", update);
   update();
 }
+});
 
 // ------------------------------------------------- music players (songs/albums)
 // Spotify and Apple Music players load eagerly once the streamed panel is in place; the YouTube video waits
@@ -4667,11 +4729,14 @@ function mountEmbed(pane) {
     pane.append(frame);
   } else pane.replaceChildren(frame);
 }
-for (const pane of $$(".player-pane, .music-embed")) {
+mountEach(".player-pane, .music-embed", nodes => {
+for (const pane of nodes) {
   $(".player-facade", pane)?.addEventListener("click", () => mountEmbed(pane));
   if (pane.dataset.kind === "spotify" || pane.dataset.kind === "applemusic") mountEmbed(pane);
 }
-for (const card of $$("[data-spotify-find]")) {
+});
+mountEach("[data-spotify-find]", nodes => {
+for (const card of nodes) {
   const note = $(".watch-note", card);
   getJSON(`/api/spotify?kind=${card.dataset.spotifyKind || "track"}&title=${encodeURIComponent(card.dataset.spotifyFind)}&artist=${encodeURIComponent(card.dataset.spotifyArtist || "")}`).then((found) => {
     if (!found || !isHttp(found.embed) || !isHttp(found.url)) { note.textContent = "Not found on Spotify automatically."; return; }
@@ -4682,8 +4747,10 @@ for (const card of $$("[data-spotify-find]")) {
     mountEmbed(pane);
   });
 }
+});
 
-for (const panel of $$("[data-lyrics-title]")) {
+mountEach("[data-lyrics-title]", nodes => {
+for (const panel of nodes) {
   const status = $(".music-lyrics-status", panel);
   const source = $(".music-lyrics-source", panel);
   getJSON(`/api/lyrics?title=${encodeURIComponent(panel.dataset.lyricsTitle)}&artist=${encodeURIComponent(panel.dataset.lyricsArtist || "")}`)
@@ -4697,13 +4764,16 @@ for (const panel of $$("[data-lyrics-title]")) {
       }
     });
 }
+});
 
 // ------------------------------------------------- where to watch (live, TMDB)
-for (const panel of $$("[data-watch-tmdb]")) {
+mountEach("[data-watch-tmdb]", nodes => {
+for (const panel of nodes) {
   const groups = $("[data-watch-groups]", panel), fallback = $("[data-watch-fallback]", panel);
   const showFallback = (note) => {
     groups.remove(); fallback.hidden = false;
-    panel.closest(".hero-entity")?.classList.toggle("watch-compact", $$(".watch-service", fallback).length <= 1);
+    panel.dataset.watchCount = String($$(".watch-service", fallback).length);
+    panel.closest(".hero-entity")?.classList.toggle("watch-compact", +panel.dataset.watchCount <= 1);
     if (note) fallback.prepend(el("p", { class: "watch-note", text: note }));
   };
   getJSON(`/api/watch?media=${encodeURIComponent(panel.dataset.watchMedia)}&tmdb=${encodeURIComponent(panel.dataset.watchTmdb)}`)
@@ -4712,6 +4782,7 @@ for (const panel of $$("[data-watch-tmdb]")) {
       if (!data.groups.length) return showFallback("Not streaming, rentable or for sale here right now.");
       const link = isHttp(data.link) ? data.link : null;
       const count = new Set(data.groups.flatMap((g) => g.providers.map((p) => p.name))).size;
+      panel.dataset.watchCount = String(count);
       panel.closest(".hero-entity")?.classList.toggle("watch-compact", count === 1);
       groups.replaceChildren(...data.groups.map((g) => el("div", { class: "watch-group" + (g.free ? " is-free" : "") },
         el("p", { class: "watch-group-label", text: g.label }),
@@ -4723,16 +4794,21 @@ for (const panel of $$("[data-watch-tmdb]")) {
         })))));
     });
 }
+});
 
 // ------------------------------------------------------- copy + audio
-for (const btn of $$("[data-copy]")) {
+mountEach("[data-copy]", nodes => {
+for (const btn of nodes) {
   btn.addEventListener("click", async () => {
     try { await navigator.clipboard.writeText(btn.dataset.copy); btn.classList.add("is-done"); setTimeout(() => btn.classList.remove("is-done"), 1200); } catch {}
   });
 }
-for (const btn of $$("[data-audio]")) {
+});
+mountEach("[data-audio]", nodes => {
+for (const btn of nodes) {
   btn.addEventListener("click", () => { if (isHttp(btn.dataset.audio)) new Audio(btn.dataset.audio).play().catch(() => {}); });
 }
+});
 
 // ------------------------------------------------ image viewer (side panel)
 // Clicking a tile opens a panel beside the grid (large image, source, similar images) instead
@@ -5210,11 +5286,73 @@ function decodeReveal(root) {
   requestAnimationFrame(tick);
 }
 
-const homeField = $(".home-field");
 // In AI Mode the field takes AI Mode's colours: the violet and blue of its glow, the periwinkle of
 // its highlights, and a little of the green accent.
 const AI_DOTS = [["#8f94ff", 0.34], ["#7c5cff", 0.28], ["#5ea8ff", 0.26], ["#7cc9a6", 0.12]];
-const homeDots = homeField ? dotField(homeField, { span: 0.56, palette: AI_DOTS }) : null;
+
+function homeWallpaper() {
+  const layer = $(".home-wallpaper"), image = $("img", layer), canvas = $("canvas", layer);
+  const ctx = canvas.getContext("2d");
+  const sample = document.createElement("canvas");
+  const pixels = sample.getContext("2d", { willReadFrequently: true });
+  let background, source, color;
+
+  const draw = () => {
+    if (background !== "dots" || !image.complete || !image.naturalWidth) return;
+    const { clientWidth: width, clientHeight: height } = canvas;
+    if (!width || !height) return;
+    const pitch = Math.max(6, Math.round(width / 150));
+    const cols = Math.ceil(width / pitch), rows = Math.ceil(height / pitch);
+    const scale = Math.max(width / image.naturalWidth, height / image.naturalHeight);
+    const w = width / scale, h = height / scale;
+    sample.width = cols;
+    sample.height = rows;
+    // Center-crop like the photo option, then sample one color per rounded-square dot.
+    pixels.drawImage(image, (image.naturalWidth - w) / 2, (image.naturalHeight - h) / 2, w, h,
+      0, 0, cols, rows);
+    const data = pixels.getImageData(0, 0, cols, rows).data;
+    const dpr = Math.min(devicePixelRatio || 1, 2);
+    canvas.width = Math.round(width * dpr);
+    canvas.height = Math.round(height * dpr);
+    ctx.scale(dpr, dpr);
+    for (let row = 0; row < rows; row++) {
+      for (let col = 0; col < cols; col++) {
+        const i = (row * cols + col) * 4;
+        const r = data[i], g = data[i + 1], b = data[i + 2];
+        const light = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+        const size = pitch * (0.25 + 0.64 * Math.sqrt(light)), inset = (pitch - size) / 2;
+        ctx.fillStyle = `rgb(${r} ${g} ${b})`;
+        ctx.beginPath();
+        ctx.roundRect(col * pitch + inset, row * pitch + inset, size, size, size * 0.25);
+        ctx.fill();
+      }
+    }
+  };
+  image.addEventListener("load", draw);
+  addEventListener("resize", draw);
+  return prefs => {
+    if (background === prefs.background && source === prefs.wallpaper && color === prefs.color) return;
+    background = prefs.background;
+    color = prefs.color;
+    layer.hidden = background === "default";
+    layer.dataset.style = background;
+    layer.style.backgroundColor = background === "color" ? color : "";
+    const [r, g, b] = color.slice(1).match(/../g).map(hex => {
+      const srgb = parseInt(hex, 16) / 255;
+      return srgb <= 0.04045 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4;
+    });
+    document.body.classList.toggle("home-light-color", background === "color" && 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.179);
+    image.hidden = background !== "photo";
+    canvas.hidden = background !== "dots";
+    if (source !== prefs.wallpaper) {
+      source = prefs.wallpaper;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      if (source) image.src = source;
+      else image.removeAttribute("src");
+    }
+    draw();
+  };
+}
 
 // ------------------------------------------------------------ home
 // One search box, two destinations: Search goes to /search, AI Mode to /ai. AI Mode only *opens*
@@ -5222,34 +5360,41 @@ const homeDots = homeField ? dotField(homeField, { span: 0.56, palette: AI_DOTS 
 // one-shot sessionStorage flag for that exact query. Reloads, history and prefetch never start it.
 const home = $("[data-home]");
 if (home) {
+  const preview = document.body.classList.contains("home-preview");
+  const field = $(".home-field");
+  const setWallpaper = homeWallpaper();
+  let prefs = JSON.parse($("#home-preferences").textContent);
+  let homeDots;
   const form = $(".searchbar--home", home), input = $("input[name='q']", form);
   const go = $(".searchbar-go", form), goLabel = [...go.childNodes].find((n) => n.nodeType === 3 && n.textContent.trim());
-  const buttons = $$("[data-home-mode]", home), thumb = $(".home-modes-thumb", home);
+  const modes = $(".home-modes", home), buttons = $$("[data-home-mode]", modes), thumb = $(".home-modes-thumb", modes);
   const COPY = {
     search: { placeholder: "Search the web privately", go: "Search", action: "/search" },
     ai: { placeholder: "Ask Archer anything", go: "Ask", action: "/ai" },
   };
   let current = "search";
   const placeThumb = () => {
+    if (modes.hidden) return;
     const b = buttons.find((n) => n.dataset.homeMode === current);
     // The rule sits under the label text, inside the button's 10px padding.
     thumb.style.setProperty("--w", b.offsetWidth - 20 + "px");
     thumb.style.setProperty("--x", b.offsetLeft + 10 + "px");
   };
   const setMode = (value, { remember = true } = {}) => {
-    current = value === "ai" ? "ai" : "search";
+    current = prefs.mode === "both" ? (value === "ai" ? "ai" : "search") : prefs.mode;
     document.body.classList.toggle("home-ai", current === "ai");
     buttons.forEach((b) => { const on = b.dataset.homeMode === current; b.classList.toggle("is-active", on); b.setAttribute("aria-checked", String(on)); b.tabIndex = on ? 0 : -1; });
     $$("[data-hint-for]", home).forEach((n) => { n.hidden = n.dataset.hintFor !== current; });
     input.placeholder = COPY[current].placeholder;
+    input.setAttribute("aria-label", current === "ai" ? "Ask Archer" : "Search");
     if (goLabel) goLabel.textContent = COPY[current].go;
     form.action = COPY[current].action;
     placeThumb();
     if (homeDots) { homeDots.energy = current === "ai" ? 1 : 0; homeDots.tint = current === "ai" ? 1 : 0; }
-    if (remember) try { localStorage.setItem("archer-home-mode", current); } catch { /* storage blocked */ }
+    if (remember && !preview && prefs.mode === "both") try { localStorage.setItem("archer-home-mode", current); } catch { /* storage blocked */ }
   };
   buttons.forEach((b) => {
-    b.addEventListener("click", () => { setMode(b.dataset.homeMode); input.focus(); });
+    b.addEventListener("click", () => { setMode(b.dataset.homeMode); if (!preview) input.focus(); });
     b.addEventListener("keydown", (e) => {
       if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
       e.preventDefault();
@@ -5258,22 +5403,23 @@ if (home) {
     });
   });
   form.addEventListener("submit", (e) => {
+    if (preview) { e.preventDefault(); return; }
     const q = input.value.trim();
     if (!q) { e.preventDefault(); input.focus(); return; }
-    // Bangs are a search feature; they never go to AI.
-    const ai = current === "ai" && !q.startsWith("!");
+    // When Search is available, bangs always use it.
+    const ai = current === "ai" && (prefs.mode === "ai" || !q.startsWith("!"));
     form.action = ai ? "/ai" : "/search";
     if (ai) try { sessionStorage.setItem("archer-ai-autostart", q); } catch { /* AI Mode then waits for a click */ }
   });
   // Ctrl+Enter sends the query to the other mode without switching first.
   input.addEventListener("keydown", (e) => {
-    if (e.key !== "Enter" || !(e.ctrlKey || e.metaKey) || e.isComposing) return;
+    if (preview || prefs.mode !== "both" || e.key !== "Enter" || !(e.ctrlKey || e.metaKey) || e.isComposing) return;
     e.preventDefault(); e.stopImmediatePropagation();
     setMode(current === "ai" ? "search" : "ai", { remember: false });
     form.requestSubmit();
   }, true);
   document.addEventListener("keydown", (e) => {
-    if (e.altKey && !e.ctrlKey && !e.metaKey && e.code === "KeyM") { e.preventDefault(); setMode(current === "ai" ? "search" : "ai"); }
+    if (prefs.mode === "both" && e.altKey && !e.ctrlKey && !e.metaKey && e.code === "KeyM") { e.preventDefault(); setMode(current === "ai" ? "search" : "ai"); }
   });
 
   // Pixel edge. Near the cursor the composer's outer band (drawn in CSS) fades out and this canvas
@@ -5286,7 +5432,7 @@ if (home) {
   // mask's variables and paints the dots from the same eased values, so the band and dots never disagree,
   // and it sleeps once everything has settled.
   const composer = form.parentElement;
-  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+  if (!preview && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
     const dots = el("canvas", { class: "composer-dots", "aria-hidden": "true" });
     composer.append(dots);
     const g = dots.getContext("2d");
@@ -5388,28 +5534,188 @@ if (home) {
     addEventListener("resize", () => wake());
   }
 
-  // Starter chips fill the box and submit it in the current mode (so AI Mode keeps its one-shot flag).
-  $$("[data-home-try]", home).forEach((b) => b.addEventListener("click", () => {
-    input.value = b.dataset.homeTry;
-    form.requestSubmit();
-  }));
+  // Keep each shortcut dot mark visible until its favicon loads.
+  const wireShortcut = tile => {
+    const icon = $("[data-shortcut-icon]", tile), iconImg = $("[data-shortcut-img]", tile);
+    if (!icon || !iconImg) return;
+    const show = () => { if (iconImg.naturalWidth > 1) icon.classList.add("has-icon"); else iconImg.remove(); };
+    if (iconImg.complete) show();
+    else {
+      iconImg.addEventListener("load", show, { once: true });
+      iconImg.addEventListener("error", () => iconImg.remove(), { once: true });
+    }
+  };
+  $$("[data-shortcuts] [data-shortcut]").forEach(wireShortcut);
 
   // Greeting by local time of day.
   const greeting = $("[data-home-greeting]");
   const tick = () => {
     const h = new Date().getHours();
-    greeting.textContent = h < 5 ? "Up late?" : h < 12 ? "Good morning." : h < 17 ? "Good afternoon." : "Good evening.";
+    greeting.textContent = prefs.headline || (h < 5 ? "Up late?" : h < 12 ? "Good morning." : h < 17 ? "Good afternoon." : "Good evening.");
   };
-  tick();
   setInterval(tick, 15000);
 
+  const apply = (settings, mode) => {
+    prefs = settings;
+    document.body.classList.toggle("home-no-animation", !prefs.animation);
+    field.hidden = !prefs.animation;
+    if (prefs.animation && !homeDots) homeDots = dotField(field, { span: 0.56, palette: AI_DOTS });
+    $(".home-logo", home).hidden = !prefs.logo;
+    $(".home-greeting", home).hidden = !prefs.greeting;
+    $(".home-greeting-ask", home).textContent = prefs.subtitle || "What are you looking for?";
+    modes.hidden = prefs.mode !== "both";
+    setWallpaper(prefs);
+    tick();
+    setMode(mode, { remember: false });
+  };
+
   let saved = "search";
-  try { saved = localStorage.getItem("archer-home-mode") || "search"; } catch { /* default */ }
-  setMode(saved, { remember: false });
+  if (!preview) try { saved = localStorage.getItem("archer-home-mode") || "search"; } catch { /* default */ }
+  apply(prefs, saved);
+  if (preview) addEventListener("message", event => {
+    if (event.origin !== location.origin || event.source !== parent || event.data?.type !== "archer-home-preview") return;
+    apply(event.data.settings, current);
+  });
   // Animate only real switches, not the restore of a saved mode on first paint.
-  requestAnimationFrame(() => requestAnimationFrame(() => $(".home-modes", home).classList.add("is-ready")));
+  requestAnimationFrame(() => requestAnimationFrame(() => modes.classList.add("is-ready")));
   addEventListener("resize", placeThumb);
   document.fonts?.ready.then(placeThumb);
 }
 const serpField = $(".serp-field");
 if (serpField) dotField(serpField, { pitch: 10, sq: 7.5, density: 0.55, curve: 0.55, ink: 0.8 });
+
+// Measure the description itself. A long description gets a five-line preview;
+// budgets, countries and other structured facts remain visible in both states.
+mountEach('[data-entity-about]', nodes => {
+for (const about of nodes) {
+  const text = about.querySelector('.about-text');
+  const button = about.querySelector('.entity-about-toggle');
+  if (!text || !button) continue;
+  let expanded = null;
+  const render = () => {
+    text.classList.toggle('is-preview', expanded === false);
+    button.setAttribute('aria-expanded', String(expanded !== false));
+    button.firstChild.textContent = expanded ? 'Show less ' : 'Show more ';
+  };
+  const update = () => {
+    const limit = parseFloat(getComputedStyle(text).lineHeight) * 5;
+    const overflowing = text.scrollHeight > limit + 1;
+    button.hidden = !overflowing;
+    if (!overflowing) expanded = null;
+    else if (expanded === null) expanded = false;
+    render();
+  };
+  button.addEventListener('click', () => { expanded = !expanded; render(); });
+  text.addEventListener('focusin', () => { if (expanded === false) { expanded = true; render(); } });
+  new ResizeObserver(update).observe(text);
+  update();
+}
+});
+
+
+// The browser navigation has finished. This fetch is an independent results-page region,
+// and its same-origin, escaped Jinja fragments are only inserted into the corresponding slots.
+function readyParts(root) {
+  return new Map([...root.querySelectorAll("[data-tidbit-ready]")]
+    .map(node => [node.dataset.tidbitReady, node]));
+}
+function retainReadyParts(oldRoot, newRoot) {
+  const old = readyParts(oldRoot);
+  for (const [key, next] of readyParts(newRoot)) {
+    const previous = old.get(key);
+    if (!previous || previous.tagName !== next.tagName) continue;
+    if (previous.isEqualNode(next) || (key === "image" && previous.getAttribute("src") === next.getAttribute("src")) ||
+        (key === "extract" && previous.textContent === next.textContent) ||
+        (key === "watch" && previous.dataset.watchTmdb && previous.dataset.watchTmdb === next.dataset.watchTmdb && previous.dataset.watchMedia === next.dataset.watchMedia)) {
+      // Keep decoded artwork and the actual text/fact nodes in place across the handoff.
+      for (const attribute of [...next.attributes]) previous.setAttribute(attribute.name, attribute.value);
+      next.replaceWith(previous);
+    }
+  }
+}
+function applyTidbitPartial(html) {
+  const slot = $("[data-late-slot=hero]");
+  if (!slot) return;
+  const template = document.createElement("template");
+  template.innerHTML = html;
+  const next = template.content.firstElementChild;
+  if (!next?.matches("[data-late-slot=hero]")) return;
+  if (!slot.dataset.identityReady) {
+    next.dataset.identityReady = "true";
+    retainReadyParts(slot, next);
+    slot.replaceWith(next);
+    mountTidbitWidgets(next);
+    return;
+  }
+  const existing = readyParts(slot);
+  // Label batches fill just the unresolved cards; previously displayed facts stay mounted.
+  for (const [key, node] of readyParts(next)) {
+    const current = existing.get(key);
+    if (current) {
+      if (key !== "watch" && !current.isEqualNode(node)) current.replaceWith(node);
+    } else if (key.startsWith("fact:")) {
+      const label = key.slice(5);
+      const part = [...slot.querySelectorAll("[data-tidbit-field]")].find(n => n.dataset.tidbitField === label);
+      if (part) part.replaceWith(node);
+      else $(".tidbit-skel-facts", slot)?.append(node);
+    } else if (key.startsWith("metadata:")) {
+      let facts = $(".about-facts", slot);
+      if (!facts) { facts = el("dl", { class: "about-facts" }); $(".tidbit-skel-about-grid", slot)?.append(facts); }
+      facts.append(node);
+    }
+  }
+}
+function applyTidbitComplete(data) {
+  const template = document.createElement("template");
+  template.innerHTML = data.html || "";
+  for (const part of [...template.content.querySelectorAll("[data-late]")]) {
+    const slot = $(`[data-late-slot="${part.dataset.late}"]`);
+    if (!slot) continue;
+    retainReadyParts(slot, part);
+    slot.replaceWith(...part.childNodes);
+  }
+  for (const slot of $$("[data-late-slot]")) slot.remove();
+  placeScreenGrids();
+  for (const panel of $$(".watch[data-watch-count]")) panel.closest(".hero-entity")?.classList.toggle("watch-compact", +panel.dataset.watchCount <= 1);
+  mountTidbitWidgets();
+  $("#ai-search")?.dispatchEvent(new CustomEvent("tidbit-evidence", { detail: data }));
+}
+async function loadTidbit() {
+  const slot = $("[data-tidbit-run]");
+  if (!slot) return;
+  const controller = new AbortController();
+  addEventListener("pagehide", () => controller.abort(), { once: true });
+  try {
+    const response = await fetch(`/api/tidbit/${encodeURIComponent(slot.dataset.tidbitRun)}`, { signal: controller.signal, cache: "no-store" });
+    if (!response.ok || !response.body) throw new Error("Tidbit unavailable");
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    while (true) {
+      const { done, value } = await reader.read();
+      buffer += decoder.decode(value, { stream: !done });
+      const lines = buffer.split("\n");
+      buffer = lines.pop();
+      if (done && buffer.trim()) lines.push(buffer);
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        const data = JSON.parse(line);
+        if (data.event === "partial") applyTidbitPartial(data.html);
+        else if (data.event === "complete") { applyTidbitComplete(data); return; }
+        else if (data.event === "failed") throw new Error("Tidbit unavailable");
+      }
+      if (done) break;
+    }
+    throw new Error("Tidbit unavailable");
+  } catch (error) {
+    if (error.name === "AbortError") return;
+    const current = $("[data-tidbit-run]");
+    if (current) {
+      current.replaceWith(el("p", { class: "notice notice--soft", text: "The information card couldn't load. Web results are available below." }));
+    }
+    for (const empty of $$("[data-late-slot]")) empty.remove();
+    $("#ai-search")?.dispatchEvent(new CustomEvent("tidbit-evidence", { detail: {} }));
+  }
+}
+if (document.readyState === "complete") loadTidbit();
+else addEventListener("load", loadTidbit, { once: true });

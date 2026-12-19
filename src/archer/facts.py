@@ -95,7 +95,8 @@ def shape(tile: dict, today: date | None = None) -> dict:
         return dict(out, shape="measure", num=m[1].strip(), unit=m[2].strip())
     if label in PEOPLE:
         names = [n.strip() for n in value.split(",") if n.strip()]
-        return dict(out, shape="people", people=[person(n) for n in names[:3]], more=max(len(names) - 3, 0))
+        return dict(out, shape="people", people=[person(n) for n in names[:3]],
+                    remaining_people=[person(n) for n in names[3:]], more=max(len(names) - 3, 0))
     if label in PLACE:
         return dict(out, shape="place")
     if label in TAGS:

@@ -1,5 +1,6 @@
 """Cast and filmography sections: Wikidata + Wikipedia by default, TMDB when keyed. All mocked."""
 
+from tidbit_test_helper import loaded_search
 import asyncio
 
 import httpx
@@ -222,7 +223,7 @@ def film_upstream(request):
 
 def test_film_page_has_cast_section_instead_of_name_chips(client):
     app.state.ext = httpx.AsyncClient(transport=httpx.MockTransport(film_upstream))
-    html = client.get("/search", params={"q": "dune 2021 film"}).text
+    html = loaded_search(client, params={"q": "dune 2021 film"}).text
     assert "hero-entity--film" in html
     section = html.split('class="screen screen-cast"')[1].split("</section>")[0]
     assert 'data-cast-qid="Q189489"' in section and 'data-cast-media="movie"' in section and 'data-cast-tmdb="438631"' in section

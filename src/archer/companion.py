@@ -3,11 +3,13 @@
 Nothing here touches search history. `data/companion.json` records only whether setup finished.
 """
 import json
+import logging
 import os
 import shutil
 import sqlite3
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -17,6 +19,7 @@ from archer.config import DATA_DIR, settings
 
 STATE_FILE = DATA_DIR / "companion.json"
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+log = logging.getLogger(__name__)
 
 
 def load() -> dict:
@@ -302,9 +305,94 @@ def start_container(name: str, wait: float = 240) -> bool:
     return False
 
 
+_searxng_actions = threading.RLock()
+_searxng_paused = False
+
+
+def start_managed_searxng() -> bool:
+    global _searxng_paused
+    with _searxng_actions:
+        _searxng_paused = False
+        if settings.searxng_runtime == "native":
+            return _start_native()
+        return start_container(settings.searxng_container)
+
+
+def stop_managed_searxng() -> bool:
+    global _searxng_paused
+    with _searxng_actions:
+        _searxng_paused = True
+        if settings.searxng_runtime == "native":
+            from archer import searxng_local
+            searxng_local.stop()
+            return True
+        return _docker("stop", settings.searxng_container, timeout=60)
+
+
+def restart_managed_searxng() -> bool:
+    with _searxng_actions:
+        stop_managed_searxng()
+        return start_managed_searxng()
+
+
+def _watchdog_enabled() -> bool:
+    return searxng_managed() and settings.searxng_autostart and not _searxng_paused
+
+
+def _watchdog_healthy() -> bool:
+    if settings.searxng_runtime == "native":
+        from archer import searxng_local
+        return searxng_local.running() and searxng_local._healthy(searxng_local.port())
+    return searxng_running()
+
+
+def watch_searxng(shutdown: threading.Event, ready: threading.Event) -> None:
+    """Keep Archer's native or Docker SearXNG healthy while Archer is running."""
+    failures = 0
+    previous = None
+    while not shutdown.is_set():
+        try:
+            with _searxng_actions:
+                if shutdown.is_set():
+                    return
+                target = (settings.searxng_runtime, settings.searxng_container, settings.searxng_url)
+                if not _watchdog_enabled():
+                    failures = 0
+                    previous = None
+                elif _watchdog_healthy():
+                    failures = 0
+                    previous = target
+                else:
+                    failures = failures + 1 if target == previous else 1
+                    first_check = target != previous
+                    previous = target
+                    if first_check or failures >= 3:
+                        log.warning("SearXNG heartbeat failed; attempting recovery")
+                        if target[0] == "native":
+                            from archer import searxng_local
+                            if searxng_local.running():
+                                searxng_local.stop()
+                            recovered = _start_native()
+                        elif first_check or not docker_running():
+                            recovered = start_container(target[1])
+                        else:
+                            recovered = _docker("restart", target[1], timeout=90)
+                        if not recovered:
+                            log.warning("SearXNG recovery command failed; will retry")
+                        failures = 0
+        except Exception as exc:
+            log.warning("SearXNG watchdog check failed (%s); will retry", type(exc).__name__)
+        ready.set()
+        # Allow startup to settle and require three consecutive misses before restarting.
+        shutdown.wait(15)
+
+
 def stop_docker() -> bool:
     """Shut Docker Desktop down, engine and VM included, to give its memory back."""
-    return _docker("desktop", "stop", timeout=120)
+    global _searxng_paused
+    with _searxng_actions:
+        _searxng_paused = True
+        return _docker("desktop", "stop", timeout=120)
 
 
 # ------------------------------------------------------------------- searxng
@@ -322,19 +410,13 @@ def searxng_managed() -> bool:
 def searxng_start() -> bool:
     if not searxng_managed():
         return False
-    if settings.searxng_runtime == "docker":
-        return start_container(settings.searxng_container)
-    return _start_native()
+    return start_managed_searxng()
 
 
 def searxng_stop() -> None:
     if not searxng_managed():
         return
-    if settings.searxng_runtime == "docker":
-        _docker("stop", settings.searxng_container, timeout=60)
-        return
-    from archer import searxng_local
-    searxng_local.stop()
+    stop_managed_searxng()
 
 
 def searxng_running() -> bool:
@@ -345,8 +427,8 @@ def searxng_running() -> bool:
         return searxng_local.running()
     # Asking SearXNG is quicker than asking Docker, whose CLI stalls while its engine starts.
     try:
-        return httpx.get(settings.searxng_url.rstrip("/") + "/healthz", timeout=0.5).status_code == 200
-    except httpx.HTTPError:
+        return httpx.get(settings.searxng_url.rstrip("/") + "/healthz", timeout=1.5).status_code == 200
+    except (httpx.HTTPError, httpx.InvalidURL):
         return False
 
 

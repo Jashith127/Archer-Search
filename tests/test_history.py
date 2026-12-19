@@ -1,4 +1,5 @@
 """Search history and personalization: storage, ranking, recall and the HTTP surface. All local, all mocked."""
+from tidbit_test_helper import loaded_search
 import asyncio
 import time
 import zlib
@@ -307,36 +308,36 @@ SAME = {"Sec-Fetch-Site": "same-origin", "Origin": BASE}
 
 
 def test_search_is_recorded_once_and_prefetch_is_not(client):
-    client.get("/search", params={"q": "zendaya"})
-    client.get("/search", params={"q": "zendaya"})
-    client.get("/search", params={"q": "speculative"}, headers={"Sec-Purpose": "prefetch"})
-    client.get("/search", params={"q": "zendaya", "p": 2})
+    loaded_search(client, params={"q": "zendaya"})
+    loaded_search(client, params={"q": "zendaya"})
+    loaded_search(client, params={"q": "speculative"}, headers={"Sec-Purpose": "prefetch"})
+    loaded_search(client, params={"q": "zendaya", "p": 2})
     stats = app.state.history.stats()
     assert stats["searches"] == 1
-    assert 'data-history="' in client.get("/search", params={"q": "zendaya"}).text
+    assert 'data-history="' in loaded_search(client, params={"q": "zendaya"}).text
 
 
 def test_paused_history_records_nothing(client, monkeypatch):
     monkeypatch.setattr(settings, "history", False)
-    html = client.get("/search", params={"q": "zendaya"}).text
+    html = loaded_search(client, params={"q": "zendaya"}).text
     assert app.state.history.stats()["searches"] == 0 and "data-history=" not in html
     assert client.post("/api/history/click", json={"url": "https://a.com/x"}, headers=SAME).json() == {"recorded": False}
 
 
 def test_click_needs_same_origin(client):
-    client.get("/search", params={"q": "zendaya"})
+    loaded_search(client, params={"q": "zendaya"})
     sid = app.state.history.entries()[0]["id"]
     body = {"search": sid, "url": "https://en.wikipedia.org/wiki/Zendaya", "title": "Zendaya", "position": 0}
     assert client.post("/api/history/click", json=body, headers={"Sec-Fetch-Site": "cross-site"}).status_code == 403
     assert client.post("/api/history/click", json={**body, "url": "javascript:alert(1)"}, headers=SAME).status_code == 422
     assert client.post("/api/history/click", json=body, headers=SAME).json() == {"recorded": True}
     assert app.state.history.entries()[0]["clicks"][0]["host"] == "en.wikipedia.org"
-    html = client.get("/search", params={"q": "zendaya"}).text
+    html = loaded_search(client, params={"q": "zendaya"}).text
     assert "Visited" in html
 
 
 def test_suggest_puts_past_searches_first_in_opensearch_format(client):
-    client.get("/search", params={"q": "zendaya euphoria"})
+    loaded_search(client, params={"q": "zendaya euphoria"})
     data = client.get("/suggest", params={"q": "zen"}).json()
     assert data[0] == "zen" and data[1][0] == "zendaya euphoria" and "zendaya movies" in data[1]
     recent = client.get("/api/history/recent", params={"q": "zen"}, headers={"Sec-Fetch-Site": "same-origin"}).json()
@@ -345,7 +346,7 @@ def test_suggest_puts_past_searches_first_in_opensearch_format(client):
 
 
 def test_history_page_and_guarded_changes(client):
-    client.get("/search", params={"q": "zendaya"})
+    loaded_search(client, params={"q": "zendaya"})
     html = client.get("/history").text
     assert "zendaya" in html and "Today" in html
     sid = app.state.history.entries()[0]["id"]
@@ -353,7 +354,7 @@ def test_history_page_and_guarded_changes(client):
     token = csrf(client)
     headers = {**SAME, "X-Archer-CSRF": token}
     assert client.post("/api/history/site", json={"host": "reddit.com", "pref": "block"}, headers=headers).status_code == 200
-    assert "Discussions" not in client.get("/search", params={"q": "zendaya"}).text  # reddit threads hidden
+    assert "Discussions" not in loaded_search(client, params={"q": "zendaya"}).text  # reddit threads hidden
     assert client.post("/api/history/delete", json={"searches": [sid]}, headers=headers).json()["removed"] == 1
     assert client.post("/api/history/clear", json={"range": "all"}, headers=headers).json()["stats"]["searches"] == 0
     assert client.post("/api/history/forget", json={"q": "zendaya"}, headers=headers).status_code == 200
@@ -361,7 +362,7 @@ def test_history_page_and_guarded_changes(client):
 
 def test_history_page_keeps_history_local(client, monkeypatch):
     import archer.app as app_module
-    client.get("/search", params={"q": "zendaya"})
+    loaded_search(client, params={"q": "zendaya"})
     sid = app.state.history.entries()[0]["id"]
     app.state.history.record_click(sid, "https://en.wikipedia.org/wiki/Zendaya", "Zendaya")
     app.state.history._x("INSERT INTO clicks(search_id, url, title, host, at) VALUES (?,?,?,?,?)",
@@ -379,8 +380,8 @@ def test_history_page_keeps_history_local(client, monkeypatch):
 
 
 def test_history_page_search(client):
-    client.get("/search", params={"q": "zendaya"})
-    client.get("/search", params={"q": "weather tomorrow"})
+    loaded_search(client, params={"q": "zendaya"})
+    loaded_search(client, params={"q": "weather tomorrow"})
     html = client.get("/history", params={"q": "zendaya"}).text
     assert "Searches like" in html and "pxmeter" in html and "/search?q=zendaya" in html and "weather+tomorrow" not in html
 
@@ -394,21 +395,21 @@ def test_chosen_meaning_is_remembered(client, monkeypatch):
         return await real(searx, ext, q, tab, page, about, **options)
 
     monkeypatch.setattr(views, "build", spy)
-    client.get("/search", params={"q": "apple", "about": "Apple Inc."})
-    client.get("/search", params={"q": "Apple"})
+    loaded_search(client, params={"q": "apple", "about": "Apple Inc."})
+    loaded_search(client, params={"q": "Apple"})
     assert seen == ["Apple Inc.", "Apple Inc."]
     monkeypatch.setattr(settings, "personalize", False)
-    client.get("/search", params={"q": "apple"})
+    loaded_search(client, params={"q": "apple"})
     assert seen[-1] == ""
 
 
 def test_home_and_results_leave_history_out(client):
-    client.get("/search", params={"q": "zendaya"})
+    loaded_search(client, params={"q": "zendaya"})
     html = client.get("/").text
     assert "home-recent" not in html and "/search?q=zendaya" not in html
     # The header links to the history page but never shows what was searched before.
-    client.get("/search", params={"q": "weather tomorrow"})
-    header = client.get("/search", params={"q": "zendaya"}).text.split("</header>")[0]
+    loaded_search(client, params={"q": "weather tomorrow"})
+    header = loaded_search(client, params={"q": "zendaya"}).text.split("</header>")[0]
     assert 'href="/history"' in header and "weather tomorrow" not in header and "weather+tomorrow" not in header
 
 
@@ -525,19 +526,19 @@ def test_searches_around_a_search_shape_its_meaning(store):
 
 def test_not_related_is_remembered_both_ways(client):
     store = app.state.history if hasattr(app.state, "history") else None
-    client.get("/search", params={"q": "zendaya euphoria"})
-    client.get("/search", params={"q": "zendaya movies"})
+    loaded_search(client, params={"q": "zendaya euphoria"})
+    loaded_search(client, params={"q": "zendaya movies"})
     token = csrf(client)
     headers = {**SAME, "X-Archer-CSRF": token}
     assert client.post("/api/history/unrelated", json={"q": "zendaya movies", "other": "zendaya euphoria"}).status_code == 403
     assert client.post("/api/history/unrelated", json={"q": "zendaya movies", "other": "zendaya euphoria"}, headers=headers).json() == {"ok": True}
     assert "zendaya movies" in app.state.history.unrelated_to("zendaya euphoria")
-    html = client.get("/search", params={"q": "zendaya movies"}).text
+    html = loaded_search(client, params={"q": "zendaya movies"}).text
     assert 'data-unrelate="zendaya euphoria"' not in html
 
 
 def test_suggest_keeps_relevance_aligned_with_past_searches(client):
-    client.get("/search", params={"q": "zendaya euphoria"})
+    loaded_search(client, params={"q": "zendaya euphoria"})
     data = client.get("/suggest", params={"q": "zen"}).json()
     relevance = data[4]["google:suggestrelevance"]
     assert len(relevance) == len(data[1]) <= 8 and relevance[0] == max(relevance)

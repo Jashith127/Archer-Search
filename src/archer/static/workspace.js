@@ -143,63 +143,106 @@
   };
   for (const canvas of many('[data-matrix="edge"]')) edgeField(canvas);
 
-  // The results page's own scrollbar. The system one is hidden (its light track sat beside the dark
-  // frame); this thin thumb lives in the frame's right gutter, beside the sheet, shows while the page
-  // moves or the pointer is near it, and can be dragged or clicked like the real one.
-  const pageScroll = () => {
+  // Overlay scrollbar: the system bar's light track sat beside the dark frame. This 3px thumb
+  // lives in the gutter, fades unless the surface is moving or the pointer is on the rail, and
+  // can be dragged or clicked like the real one. Used on the results page, companion pane, setup
+  // and the AI Mode sheet ([data-scroller] or the document).
+  const overlayScroll = (box) => {
+    const page = box === document.documentElement;
     const rail = document.createElement("div"), thumb = document.createElement("div");
-    rail.className = "page-scroll";
+    rail.className = page ? "a-scroll is-page page-scroll" : "a-scroll";
     rail.setAttribute("aria-hidden", "true");
-    thumb.className = "page-scroll-thumb";
+    thumb.className = "a-scroll-thumb";
     rail.append(thumb);
     document.body.append(rail);
-    const root = document.documentElement;
-    let size = 0, span = 0, max = 0, raf = 0, idle = 0, drag = null;
+    let size = 0, span = 0, max = 0, view = 0, raf = 0, idle = 0, drag = null;
+    const shown = () => {
+      if (page) return !document.body.classList.contains("ai-fullview");
+      if (box.hidden) return false;
+      const r = box.getBoundingClientRect();
+      return r.width > 8 && r.height > 24;
+    };
+    const pos = () => page ? scrollY : box.scrollTop;
+    const jump = (y, smooth) => {
+      if (page) (smooth ? scrollBy({ top: y, behavior: "smooth" }) : scrollTo(0, y));
+      else if (smooth) box.scrollTo({ top: box.scrollTop + y, behavior: "smooth" });
+      else box.scrollTop = y;
+    };
     const place = () => {
       raf = 0;
-      max = root.scrollHeight - innerHeight;
-      const track = rail.clientHeight;
-      rail.hidden = max < 2 || !track;
+      view = page ? innerHeight : box.clientHeight;
+      const total = box.scrollHeight;
+      max = total - view;
+      const head = parseFloat(getComputedStyle(document.body).getPropertyValue("--head")) || 104;
+      let track;
+      if (page) {
+        track = Math.max(0, innerHeight - head - 20);
+      } else {
+        const r = box.getBoundingClientRect();
+        rail.style.top = `${Math.round(r.top + 6)}px`;
+        track = Math.max(0, Math.round(r.height - 12));
+        rail.style.height = `${track}px`;
+        rail.style.left = `${Math.round(r.right - 8)}px`;
+      }
+      rail.hidden = !shown() || max < 2 || track < 16;
       if (rail.hidden) return;
-      size = Math.max(36, Math.round(track * innerHeight / root.scrollHeight));
+      size = Math.max(28, Math.round(track * view / total));
       span = track - size;
       thumb.style.height = `${size}px`;
-      thumb.style.transform = `translate3d(0, ${Math.round(span * Math.min(1, Math.max(0, scrollY / max)))}px, 0)`;
+      thumb.style.transform = `translate3d(0, ${Math.round(span * Math.min(1, Math.max(0, pos() / max)))}px, 0)`;
     };
     const queue = () => { if (!raf) raf = requestAnimationFrame(place); };
     const wake = () => {
       rail.classList.add("is-moving");
       clearTimeout(idle);
-      idle = setTimeout(() => { if (!drag) rail.classList.remove("is-moving"); }, 900);
+      idle = setTimeout(() => { if (!drag) rail.classList.remove("is-moving"); }, 700);
     };
-    addEventListener("scroll", () => { queue(); wake(); }, { passive: true });
+    const onScroll = () => { queue(); wake(); };
+    (page ? window : box).addEventListener("scroll", onScroll, { passive: true });
     addEventListener("resize", queue);
-    new ResizeObserver(queue).observe(document.body);
+    new MutationObserver(queue).observe(document.body, { attributes: true, attributeFilter: ["class"] });
+    new ResizeObserver(queue).observe(page ? document.body : box);
+    if (!page) for (const child of box.children) new ResizeObserver(queue).observe(child);
+    if (!page) new MutationObserver(queue).observe(box, { attributes: true, attributeFilter: ["hidden", "class"] });
+    addEventListener("pointermove", event => {
+      if (rail.hidden) return;
+      const r = rail.getBoundingClientRect();
+      const near = event.clientX >= r.left - 14 && event.clientX <= r.right + 6
+        && event.clientY >= r.top - 4 && event.clientY <= r.bottom + 4;
+      rail.classList.toggle("is-near", near);
+    });
+    addEventListener("pointerleave", () => { if (!drag) rail.classList.remove("is-near"); });
     thumb.addEventListener("pointerdown", event => {
       event.preventDefault();
       thumb.setPointerCapture(event.pointerId);
-      drag = { y: event.clientY, from: scrollY };
+      drag = { y: event.clientY, from: pos() };
       rail.classList.add("is-dragging", "is-moving");
     });
     thumb.addEventListener("pointermove", event => {
       if (!drag || !span) return;
-      scrollTo(0, drag.from + (event.clientY - drag.y) * (max / span));
+      jump(drag.from + (event.clientY - drag.y) * (max / span), false);
     });
     const drop = () => { drag = null; rail.classList.remove("is-dragging"); wake(); };
     thumb.addEventListener("pointerup", drop);
     thumb.addEventListener("pointercancel", drop);
-    // A click on the rail pages toward it, as the system scrollbar does.
     rail.addEventListener("pointerdown", event => {
       if (event.target !== rail) return;
       const at = thumb.getBoundingClientRect();
-      scrollBy({ top: (event.clientY < at.top ? -1 : 1) * innerHeight * .9, behavior: "smooth" });
+      jump((event.clientY < at.top ? -1 : 1) * view * .9, true);
     });
+    if (!page) rail.addEventListener("wheel", event => {
+      event.preventDefault();
+      box.scrollTop += event.deltaY;
+      wake();
+    }, { passive: false });
     place();
   };
-  if (document.body.classList.contains("serp")) pageScroll();
+  if (document.body.classList.contains("serp")) overlayScroll(document.documentElement);
+  for (const box of many("[data-scroller]")) overlayScroll(box);
 
   for (const canvas of many("[data-matrix]")) {
     if (canvas.dataset.matrix === "edge") continue;
+    const label = canvas.parentElement.querySelector(".c-version");
     const energy = 0;
     let drawn = "";
     const draw = () => {
@@ -216,8 +259,10 @@
         canvas.style.height = h + "px";
       }
       const key = `${w}x${h}x${scale}x${energy}x${canvas.dataset.matrix}`;
-      if (drawn === key) return;
-      drawn = key;
+      const cutout = label && [label.offsetLeft, label.offsetTop, label.offsetWidth, label.offsetHeight];
+      const layout = key + (cutout || "");
+      if (drawn === layout) return;
+      drawn = layout;
       canvas.width = Math.round(w * scale);
       canvas.height = Math.round(h * scale);
       const ctx = canvas.getContext("2d");
@@ -249,8 +294,14 @@
         ctx.roundRect(w / 2 + dx * pitch - size / 2, h / 2 + dy * pitch - size / 2, size, size, size / 4);
         ctx.fill();
       }
+      if (cutout) {
+        const [x, y, width, height] = cutout;
+        ctx.clearRect(x - 4, y - 2, width + 8, height + 4);
+      }
     };
-    new ResizeObserver(draw).observe(canvas);
+    const observer = new ResizeObserver(draw);
+    observer.observe(canvas);
+    if (label) observer.observe(label);
     new MutationObserver(draw).observe(canvas, {attributes:true, attributeFilter:["data-matrix"]});
   }
 

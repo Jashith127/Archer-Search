@@ -12,4 +12,4 @@ try:
     from importlib.metadata import PackageNotFoundError, version as _version
     __version__ = _version("archer")
 except PackageNotFoundError:  # running from a source tree that was never installed
-    __version__ = "0.5.1"
+    __version__ = "0.5.2"

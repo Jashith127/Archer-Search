@@ -1,6 +1,7 @@
 """Launching Archer brings SearXNG up: Docker Desktop is started first when its engine is down,
 or SearXNG is started natively on this PC when it isn't in Docker at all."""
 import pytest
+import threading
 
 from archer import companion, config, searxng_local
 from archer.config import Settings, settings
@@ -77,9 +78,92 @@ def test_quiet_docker_desktop_ignores_missing_or_odd_settings(tmp_path, monkeypa
 
 
 def test_stop_docker_stops_docker_desktop(monkeypatch):
+    monkeypatch.setattr(companion, "_searxng_paused", False)
     calls, launched = _fake_docker(monkeypatch, engine_up_after=0)
     assert companion.stop_docker()
     assert calls == [("desktop", "stop")]
+
+
+@pytest.fixture
+def watchdog(monkeypatch):
+    monkeypatch.setattr(settings, "searxng_runtime", "docker")
+    monkeypatch.setattr(settings, "searxng_container", "searxng")
+    monkeypatch.setattr(settings, "searxng_autostart", True)
+    monkeypatch.setattr(companion, "_searxng_paused", False)
+    calls, launched = _fake_docker(monkeypatch, engine_up_after=0)
+
+    def run(beats, after_tick=None):
+        shutdown, ready = threading.Event(), threading.Event()
+        samples = iter(beats)
+        ticks = []
+        monkeypatch.setattr(companion, "searxng_running", lambda: next(samples))
+
+        def wait(seconds):
+            ticks.append(seconds)
+            if after_tick:
+                after_tick(len(ticks))
+            if len(ticks) == len(beats):
+                shutdown.set()
+
+        monkeypatch.setattr(shutdown, "wait", wait)
+        companion.watch_searxng(shutdown, ready)
+        assert ready.is_set() and ticks == [15] * len(beats)
+
+    return run, calls, launched
+
+
+def test_watchdog_starts_then_recovers_after_three_failed_checks(watchdog):
+    run, calls, _ = watchdog
+    run([False, True, False, True, False, False, False, True])
+    assert [call for call in calls if call[0] != "info"] == [
+        ("start", "searxng"), ("restart", "searxng")]
+
+
+def test_watchdog_respects_manual_stop(watchdog):
+    run, calls, _ = watchdog
+    run([True, False, False, False, False],
+        after_tick=lambda tick: companion.stop_managed_searxng() if tick == 1 else None)
+    assert calls == [("stop", "searxng")]
+
+
+def test_watchdog_relaunches_docker_when_engine_goes_down(watchdog, monkeypatch):
+    run, calls, launched = watchdog
+    calls, launched = _fake_docker(monkeypatch, engine_up_after=3)
+    run([True, False, False, False, True])
+    assert launched == [True]
+    assert calls[-1] == ("start", "searxng")
+
+
+def test_watchdog_retries_failed_native_start_and_restarts_unresponsive_process(watchdog, monkeypatch):
+    run, _, _ = watchdog
+    monkeypatch.setattr(settings, "searxng_runtime", "native")
+    starts, stops = [], []
+    running = False
+
+    def start():
+        nonlocal running
+        starts.append(True)
+        running = len(starts) > 1
+        return running
+
+    def stop():
+        nonlocal running
+        stops.append(True)
+        running = False
+
+    monkeypatch.setattr(companion, "_start_native", start)
+    monkeypatch.setattr(searxng_local, "running", lambda: running)
+    monkeypatch.setattr(searxng_local, "stop", stop)
+    monkeypatch.setattr(searxng_local, "_healthy", lambda port: False)
+    run([False] * 7)
+    assert len(starts) == 3 and len(stops) == 1
+
+
+def test_watchdog_does_nothing_when_autostart_is_off(watchdog, monkeypatch):
+    run, calls, _ = watchdog
+    monkeypatch.setattr(settings, "searxng_autostart", False)
+    run([False] * 4)
+    assert calls == []
 
 
 # ------------------------------------------------- where SearXNG runs (settings.searxng_runtime)
@@ -105,6 +189,7 @@ def test_a_native_install_is_the_default(monkeypatch):
 def native(monkeypatch):
     """A native install on port 8889 with the process faked; .env changes recorded, not written."""
     monkeypatch.setattr(settings, "searxng_runtime", "native")
+    monkeypatch.setattr(companion, "_searxng_paused", False)
     monkeypatch.setattr(settings, "searxng_url", "http://127.0.0.1:8889")
     state = {"port": 8889, "running": False, "free": True, "pointed": []}
     monkeypatch.setattr(searxng_local, "installed", lambda: True)
@@ -154,6 +239,7 @@ def test_shutdown_stops_native_but_leaves_docker_alone(native, monkeypatch):
 
 
 def test_docker_runtime_dispatches_to_the_container(monkeypatch):
+    monkeypatch.setattr(companion, "_searxng_paused", False)
     calls, launched = _fake_docker(monkeypatch, engine_up_after=0)
     monkeypatch.setattr(settings, "searxng_runtime", "docker")
     monkeypatch.setattr(settings, "searxng_container", "searxng")

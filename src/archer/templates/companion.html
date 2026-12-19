@@ -15,7 +15,7 @@
   {% if caller is defined %}{{ caller() }}{% endif %}
 </header>
 {%- endmacro %}
-{% set tabs = [("overview", "Home", "#c-home"), ("search", "Search", "#c-search"), ("ai", "AI answers", "#u-sparkle"), ("personal", "Personal", "#u-user"), ("tidbits", "Tidbits", "#u-layers"),
+{% set tabs = [("overview", "Overview", "#c-home"), ("search", "Search", "#c-search"), ("ai", "AI answers", "#u-sparkle"), ("personal", "Personal", "#u-user"), ("tidbits", "Tidbits", "#u-layers"),
   ("startup", "Startup", "#c-power"), ("browser", "Browser", "#c-browser"), ("connections", "Connections", "#u-link"), ("data", "Privacy", "#u-shield")] %}
 {% set ready_in = state.app.browsers|selectattr("archer")|selectattr("archer.state", "equalto", "ready")|list %}
 {% set suggest_names = {"searxng": "Your SearXNG", "duckduckgo": "DuckDuckGo", "google": "Google", "off": "Nowhere"} %}
@@ -41,9 +41,11 @@
     {% endfor %}
   </ul>
   <div class="c-side-foot">
-    <canvas data-matrix="field" aria-hidden="true"></canvas>
     <a class="c-nav-item" href="/app/welcome" title="Run setup again"><svg aria-hidden="true"><use href="#c-restart"/></svg><span>Run setup again</span></a>
-    <p class="c-version">Archer {{ state.system.version }}</p>
+    <div class="c-side-art">
+      <canvas data-matrix="field" aria-hidden="true"></canvas>
+      <p class="c-version">Archer <span>{{ state.system.version }}</span></p>
+    </div>
   </div>
 </nav>
 
@@ -55,75 +57,97 @@
     <button type="button" class="c-button" data-restart>Restart now</button>
   </div>
 
-  {# --------------------------------------------------------------- home #}
+  {# ----------------------------------------------------------- overview #}
   <section class="c-pane" data-pane="overview" aria-labelledby="h-overview">
-    {% call page_head("overview", "Archer on this PC") %}
-    <p class="c-head-sub"><span data-greeting hidden></span><span data-greet-status>{{ "Set up and running." }}</span></p>
-    {% endcall %}
+    <div data-overview-view="overview">
+      {% call page_head("overview", "Overview") %}
+      <p class="c-head-sub"><b>Archer on this PC.</b> <span data-greet-status>{{ "Set up and running." }}</span></p>
+      {% endcall %}
 
-    {#- The route a search takes, from the address bar to an AI answer. Each hop says how it is set
-        and opens its pane; the cells between two hops light when both ends are working. -#}
-    <div class="route-map">
-    <div class="route-caption"><h2>Search path</h2><p>Open any stage to change how it works.</p></div>
-    <ol class="c-route" aria-label="How a search travels">
-      <li class="c-hop">
-        <a href="#browser">
-          <span class="c-hop-k">Address bar</span>
-          <b>{% if ready_in %}{{ ready_in|map(attribute="name")|join(", ") }}{% else %}Not set yet{% endif %}</b>
-          <span class="c-state {{ 'is-ok' if ready_in else 'is-warn' }}">{{ "Archer is the default" if ready_in else "Make Archer the default" }}</span>
-        </a>
-      </li>
-      <li class="c-hop-link{% if ready_in %} is-on{% endif %}" aria-hidden="true"><i></i><i></i><i></i></li>
-      <li class="c-hop">
-        <a href="#startup">
-          <span class="c-hop-k">Archer</span>
-          <b class="c-hop-host">{{ host }}</b>
-          <span class="c-state is-ok">Running on this PC</span>
-        </a>
-      </li>
-      <li class="c-hop-link{% if p.search.ready %} is-on{% endif %}" data-hop-link="search" aria-hidden="true"><i></i><i></i><i></i></li>
-      <li class="c-hop" data-tile="search">
-        <a href="#search">
-          <span class="c-hop-k">Results</span>
-          <b data-tile-title>{{ p.search.label }}</b>
-          <span class="c-state {{ 'is-ok' if p.search.ready else 'is-warn' }}" data-tile-badge>{{ "Ready" if p.search.ready else "Needs setup" }}</span>
-          <small data-tile-text>{% if p.search.ready %}{{ "DuckDuckGo if it fails" if p.search.fallback and p.search.id != 'duckduckgo' else "No fallback needed" }}{% else %}{{ p.search.missing }}{% endif %}</small>
-        </a>
-      </li>
-      <li class="c-hop-link{% if p.ai.ready and state.ai.consent %} is-on{% endif %}" data-hop-link="ai" aria-hidden="true"><i></i><i></i><i></i></li>
-      <li class="c-hop" data-tile="ai">
-        <a href="#ai">
-          <span class="c-hop-k">AI answers</span>
-          <b data-tile-title>{{ p.ai.label }}{% if p.ai.model %} · {{ p.ai.model }}{% endif %}</b>
-          <span class="c-state {{ 'is-warn' if not p.ai.ready else 'is-ok' if state.ai.consent else '' }}" data-tile-badge>{{ "Needs setup" if not p.ai.ready else "On" if state.ai.consent else "Off" }}</span>
-          <small data-tile-text>{% if not p.ai.ready %}{{ p.ai.missing }}{% elif not state.ai.consent %}Turned off until you enable it{% else %}{{ "Balanced answers on" if state.ai.mode == "balanced" else "Answers when you ask" }}{% endif %}</small>
-        </a>
-      </li>
-    </ol>
-    </div>
+      {#- Two columns of flat cards. The last card in each column fills its column, so both
+          bottoms meet on the same edge. The Start page card opens Overview's second layer. -#}
+      <div class="ov-bento">
+        <div class="ov-col">
+          {#- The route a search takes, from the address bar to an AI answer. Each hop says how it is set
+              and opens its pane; the cells between two hops light when both ends are working. -#}
+          <section class="ov-card route-map" aria-labelledby="h-route">
+          <div class="route-caption"><h2 id="h-route">Search path</h2><p>Open any stage to change how it works.</p></div>
+          <ol class="c-route" aria-label="How a search travels">
+            <li class="c-hop">
+              <a href="#browser">
+                <span class="c-hop-k">Address bar</span>
+                <b>{% if ready_in %}{{ ready_in|map(attribute="name")|join(", ") }}{% else %}Not set yet{% endif %}</b>
+                <span class="c-state {{ 'is-ok' if ready_in else 'is-warn' }}">{{ "Archer is the default" if ready_in else "Make Archer the default" }}</span>
+              </a>
+            </li>
+            <li class="c-hop-link{% if ready_in %} is-on{% endif %}" aria-hidden="true"><i></i><i></i><i></i></li>
+            <li class="c-hop">
+              <a href="#startup">
+                <span class="c-hop-k">Archer</span>
+                <b class="c-hop-host">{{ host }}</b>
+                <span class="c-state is-ok">Running on this PC</span>
+              </a>
+            </li>
+            <li class="c-hop-link{% if p.search.ready %} is-on{% endif %}" data-hop-link="search" aria-hidden="true"><i></i><i></i><i></i></li>
+            <li class="c-hop" data-tile="search">
+              <a href="#search">
+                <span class="c-hop-k">Results</span>
+                <b data-tile-title>{{ p.search.label }}</b>
+                <span class="c-state {{ 'is-ok' if p.search.ready else 'is-warn' }}" data-tile-badge>{{ "Ready" if p.search.ready else "Needs setup" }}</span>
+                <small data-tile-text>{% if p.search.ready %}{{ "DuckDuckGo if it fails" if p.search.fallback and p.search.id != 'duckduckgo' else "No fallback needed" }}{% else %}{{ p.search.missing }}{% endif %}</small>
+              </a>
+            </li>
+            <li class="c-hop-link{% if p.ai.ready and state.ai.consent %} is-on{% endif %}" data-hop-link="ai" aria-hidden="true"><i></i><i></i><i></i></li>
+            <li class="c-hop" data-tile="ai">
+              <a href="#ai">
+                <span class="c-hop-k">AI answers</span>
+                <b data-tile-title>{{ p.ai.label }}{% if p.ai.model %} · {{ p.ai.model }}{% endif %}</b>
+                <span class="c-state {{ 'is-warn' if not p.ai.ready else 'is-ok' if state.ai.consent else '' }}" data-tile-badge>{{ "Needs setup" if not p.ai.ready else "On" if state.ai.consent else "Off" }}</span>
+                <small data-tile-text>{% if not p.ai.ready %}{{ p.ai.missing }}{% elif not state.ai.consent %}Turned off until you enable it{% else %}{{ "Balanced answers on" if state.ai.mode == "balanced" else "Answers when you ask" }}{% endif %}</small>
+              </a>
+            </li>
+          </ol>
+          </section>
 
-    {% call sec("AI use today", "Totals reset at 00:00 UTC. Limits are under AI answers.") %}
-    <div class="c-usage" data-usage>
-      <div class="c-meter"><span class="c-meter-label">Spent</span><strong data-usage-usd>–</strong><span class="c-bar"><span data-usage-usd-bar></span></span></div>
-      <div class="c-meter"><span class="c-meter-label">Tokens</span><strong data-usage-tokens>–</strong><span class="c-bar"><span data-usage-tokens-bar></span></span></div>
-      <p class="c-usage-note" data-usage-note></p>
-    </div>
-    {% endcall %}
+          <a class="ov-card ov-start" href="#overview/start-page">
+            <span class="ov-start-head">
+              <span class="ov-start-text"><b>Start page</b><span>Mode, background, logo and text on the page you open Archer on.</span></span>
+              <span class="ov-start-art" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+            </span>
+            <span class="ov-start-go">Customise Start page <svg aria-hidden="true"><use href="#c-next"/></svg></span>
+          </a>
+        </div>
 
-    {% call sec("On this PC", "What runs here, and where it keeps its files.") %}
-    <div class="c-list">
-      <div class="c-row c-row--action" data-tile="startup">
-        <div class="c-label"><span class="c-label-text"><span data-tile-title>{{ "Starts with Windows" if state.autostart.enabled else "Starts when you open it" }}</span><span class="c-state {{ 'is-ok' if state.autostart.enabled else '' }}" data-tile-badge>{{ "On" if state.autostart.enabled else "Off" }}</span></span><p data-tile-text>{{ "Search works as soon as you sign in" if state.autostart.enabled else "Turn on Start with Windows so searches always work" }}</p></div>
-        <div class="c-control"><a class="c-button" href="#startup">Startup settings</a></div>
+        <div class="ov-col">
+          {% call sec("AI use today", "Totals reset at 00:00 UTC. Limits are under AI answers.") %}
+          <div class="c-usage" data-usage>
+            <div class="c-meter"><span class="c-meter-label">Spent</span><strong data-usage-usd>–</strong><span class="c-bar"><span data-usage-usd-bar></span></span></div>
+            <div class="c-meter"><span class="c-meter-label">Tokens</span><strong data-usage-tokens>–</strong><span class="c-bar"><span data-usage-tokens-bar></span></span></div>
+            <p class="c-usage-note" data-usage-note></p>
+          </div>
+          {% endcall %}
+
+          {% call sec("On this PC", "What runs here, and where it keeps its files.") %}
+          <div class="c-list">
+            <div class="c-row c-row--action" data-tile="startup">
+              <div class="c-label"><span class="c-label-text"><span data-tile-title>{{ "Starts with Windows" if state.autostart.enabled else "Starts when you open it" }}</span><span class="c-state {{ 'is-ok' if state.autostart.enabled else '' }}" data-tile-badge>{{ "On" if state.autostart.enabled else "Off" }}</span></span><p data-tile-text>{{ "Search works as soon as you sign in" if state.autostart.enabled else "Turn on Start with Windows so searches always work" }}</p></div>
+              <div class="c-control"><a class="c-button" href="#startup">Startup settings</a></div>
+            </div>
+            <div class="c-row c-row--action">
+              <div class="c-label"><span class="c-label-text">History</span><p>{{ "{:,}".format(state.history.searches) }} searches and {{ "{:,}".format(state.history.clicks) }} opened results, kept only here.</p></div>
+              <div class="c-control"><a class="c-button" href="#data">Privacy</a></div>
+            </div>
+            {% call action_row("Data folder", "The log, AI preferences, spending totals and cached prices.") %}<button type="button" class="c-button" data-open="data">Show in Explorer</button>{% endcall %}
+            {% call action_row("Restart Archer", "Reloads everything, including settings that can't change while running.") %}<button type="button" class="c-button" data-restart{% if not state.system.restart_available %} disabled title="Restart is available when Archer runs from its tray icon"{% endif %}>Restart</button>{% endcall %}
+          </div>
+          {% endcall %}
+        </div>
       </div>
-      <div class="c-row c-row--action">
-        <div class="c-label"><span class="c-label-text">History</span><p>{{ "{:,}".format(state.history.searches) }} searches and {{ "{:,}".format(state.history.clicks) }} opened results, kept only here.</p></div>
-        <div class="c-control"><a class="c-button" href="#data">Privacy</a></div>
-      </div>
-      {% call action_row("Data folder", "The log, AI preferences, spending totals and cached prices.") %}<button type="button" class="c-button" data-open="data">Show in Explorer</button>{% endcall %}
-      {% call action_row("Restart Archer", "Reloads everything, including settings that can't change while running.") %}<button type="button" class="c-button" data-restart{% if not state.system.restart_available %} disabled title="Restart is available when Archer runs from its tray icon"{% endif %}>Restart</button>{% endcall %}
     </div>
-    {% endcall %}
+
+    <div data-overview-view="start-page" hidden>
+      {% include "customize_home.html" %}
+    </div>
   </section>
 
   {# ------------------------------------------------------------- search #}

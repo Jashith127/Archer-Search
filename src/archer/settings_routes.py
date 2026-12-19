@@ -16,10 +16,41 @@ from archer import __version__, chatgpt_auth, claude_cli, companion, websearch
 from archer.ai_provider import ACCOUNTS, PROVIDERS, AIError, readiness, resolve
 from archer.ai_routes import guard, service as ai_service, set_cookie
 from archer.config import DATA_DIR, ROOT, settings
+from archer import home_settings
 from archer import brave_budget, searxng_control, tidbits
 from archer.settings_service import SECTIONS_ORDER, SPECS, SettingsError, SettingsService, apply_runtime, check_connection
 
 router = APIRouter()
+
+
+@router.get("/api/settings/home")
+async def read_home_settings(request: Request):
+    prefs = await asyncio.to_thread(home_settings.load, ai_service(request).directory)
+    return JSONResponse({"saved": prefs.model_dump(), "defaults": home_settings.HomeSettings().model_dump()},
+                        headers={"Cache-Control": "no-store"})
+
+
+@router.post("/api/settings/home")
+async def save_home_settings(request: Request):
+    ai = ai_service(request)
+    guard(request, ai)
+    payload = bytearray()
+    async for chunk in request.stream():
+        if len(payload) + len(chunk) > home_settings.MAX_BODY_LENGTH:
+            raise HTTPException(413, "The wallpaper is too large. Choose a smaller image.")
+        payload.extend(chunk)
+    try:
+        prefs = home_settings.HomeSettings.model_validate_json(bytes(payload))
+    except ValueError as exc:
+        raise HTTPException(400, "Check the Home settings and try again.") from exc
+    try:
+        await asyncio.to_thread(prefs.validate_wallpaper)
+        await asyncio.to_thread(home_settings.save, ai.directory, prefs)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(500, "Archer couldn't save the Home settings.") from exc
+    return prefs
 
 
 def store(request) -> SettingsService:

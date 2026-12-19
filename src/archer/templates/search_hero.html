@@ -10,7 +10,7 @@
   {% endif %}
 
   {% if v.remembered and v.hero and v.hero.kind == "entity" %}
-  <p class="correction correction--quiet">Showing {{ v.hero.data.title }}, the meaning you picked last time. Other meanings are listed in the panel.</p>
+  <p class="correction correction--quiet">Showing {{ v.hero.data.title }}, the meaning you picked last time. Other meanings are listed alongside the title.</p>
   {% endif %}
 
   {# Most entity panels are drawn by entity.html; the ones with their own layout name their file here. #}
@@ -29,7 +29,7 @@
   {% if own == "car" %}{% include "motorsport_icons.html" %}{% endif %}
   {% include "heroes/" ~ (own or v.hero.kind) ~ ".html" %}
   {% endif %}
-  {% if ai.snapshot %}{% include "ai_panel.html" %}{% endif %}
+  {% if ai.snapshot and not late_tidbit %}{% include "ai_panel.html" %}{% endif %}
 
   {% if v.tab == "all" and v.lazy.cast %}{% include "screen_cast.html" %}{% endif %}
   {% if v.tab == "all" and v.lazy.filmography %}{% include "screen_filmography.html" %}{% endif %}

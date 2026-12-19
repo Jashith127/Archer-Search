@@ -122,3 +122,70 @@ template, two allowed shadow warnings in the CSS (the settings popover and the s
 ai.browser.cjs changes: Classic through the switcher replaces the removed "All results" tab; new checks for no tabs,
 no depth switch, trace dots and the bar's AI settings; the Stop step asks a fresh question (a saved answer
 for the old one came back instantly, leaving nothing to stop); usage reads the first of its two displays.
+
+## Archer Home customization
+
+- H1: Open Customize Home from the default page and from the companion app.
+- H2: Preview draft settings on the real Home layout before saving.
+- H3: Offer Search and AI, Search only, and AI Mode only.
+- H4: Offer the original background, a solid color, an uploaded photo, and Archer's rounded-square dot treatment for that photo.
+- H5: Independently control the bottom dot animation, Archer logo, and greeting visibility. Allow custom greeting and secondary text.
+- H6: Apply changes on Save, persist locally, and provide a way to restore defaults.
+- H7: Verify the feature at 1440, 768, and 390 px and exercise saved Home behavior.
+
+## Companion Home, Start page and shortcuts (December 17)
+
+Decisions from the user: the bento's customizer card is a link into a second layer of the Home
+pane, not a top-level pane; Home becomes Overview; Customize Home becomes Start page; eight
+shortcut tiles above the logo, added browser-style; the AI starter chips under the composer go.
+
+- [x] S1: Rename the companion nav item Home to Overview and drop the top-level Customize Home item.
+  The customizer is one layer inside Overview, reached from its card, with a way back.
+- [x] S2: The Overview pane is a clean two-column bento: Search path and the Start page card on the
+  left, AI use today and On this PC on the right. Both columns end on the same bottom edge and no
+  card leaves a dead band.
+- [x] S3: Replace the Start page form's native selects and checkboxes: mode as illustrated radio cards,
+  background as four visual swatches with contextual colour/upload controls, visibility as switches,
+  and the greeting fields kept. The live preview stays.
+- [x] S4: Home shows up to eight shortcut tiles above the logo. Each tile is the site favicon alone at
+  64 px (no plate), with the Archer subject dot mark when no icon loads. A dotted plus tile opens a
+  small dialog to add a shortcut; hover/focus reveals edit and remove. Stored on this PC in Archer's
+  data folder.
+- [x] S5: The AI starter chips are removed, so switching Search/AI Mode never moves the composer or its
+  hit area.
+- [x] S6: Verify at 1440, 768 and 390 px, run pytest and the companion browser test, and look at every
+  screenshot before calling it done.
+
+## Start page refinement
+
+- [x] R1 Preview follows the normal Archer window aspect ratio.
+- [x] R2 Save Changes uses the existing companion dialog.
+- [x] R3 Shortcut creation is available only in the companion Start page.
+- [x] R4 Main-page shortcuts share the Settings and History row.
+- [x] R5 The main page has no Start Page button.
+- [x] R6 Run Setup Again sits above the bottom sidebar artwork, with Archer 0.5.1 in its negative space.
+
+Both browser suites passed at 1440, 768 and 390 px. The targeted Python suite passed 53 tests.
+
+## Tidbit entity panel refinement
+
+- [x] T1 Full names, dates, durations, values, chips and metadata readable with content-specific hierarchy.
+- [x] T2 Content-driven grid and responsive layout, no cut-off grid or empty-space expansions.
+- [x] T3 Meaning navigation structurally outside the panel alongside entity identity.
+- [x] T4 External links left-aligned and wrap only when needed.
+- [x] T5 Full people, About, cast and streaming information accessible with meaningful disclosure.
+- [x] T6 Preserve dark design and existing entity routes, variants and lazy updates.
+- [x] T7 Verify responsive output at 1440, 768 and 390 and run targeted tests.
+- [x] T8 Keep fact typography proportional, align labels and gaps, and foreground streaming services in a flat, uncluttered list.
+
+Verified: 134 targeted tests passed. Nine Chromium fixture cases (Dune, Skins, Zendaya at 1440, 768 and 390 px) reported no card overlap or unintended overflow. Dune used seven external links, Hulu and Apple TV, and visible box office, budget and country metadata while About was collapsed. Live provider availability was not verified.
+
+## Progressive tidbit loading
+
+- [ ] P1 Close the search document after results and local tidbits, regardless of pending network tidbits (including empty results).
+- [ ] P2 Show a content-shaped skeleton above results, matching Archer's spacing, surfaces and pixel texture, with reduced-motion support.
+- [ ] P3 Resolve ambiguous identity before expensive enrichment, preserving remembered/explicit meanings and intent.
+- [ ] P4 Publish confirmed title, media and direct facts while dependent labels and live data continue loading.
+- [ ] P5 Apply updates to their own tidbit slots without reloading results, losing scroll/focus or duplicating widget initialization.
+- [ ] P6 Keep existing specialist tidbits and lazy APIs working, with no overall tidbit deadline and source-local failure handling.
+- [ ] P7 Verify cold, warm, delayed, failed and ambiguous retrieval, and browser screenshots at desktop/tablet/mobile widths.

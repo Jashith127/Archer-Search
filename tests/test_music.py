@@ -159,3 +159,48 @@ def test_apple_track_uses_recording_id_instead_of_album_id():
     assert _song_from_results("lights song by nova", [apple]).data["apple_path"] == "in/song/456"
     apple.url = "https://music.apple.com/in/album/lights/123"
     assert _song_from_results("lights", [apple]) is None
+
+
+def test_song_recognizes_more_metadata_and_natural_query_forms():
+    apple = _result('“Blinding Lights” by The Weeknd on Apple Music',
+                    "https://music.apple.com/us/song/blinding-lights/123", "music.apple.com")
+    lyric = _result("Blinding Lights Lyrics by The Weeknd | Genius", "https://genius.com/x-lyrics", "genius.com")
+    video = _video("The Weeknd - Blinding Lights (Audio)")
+    results = [apple, lyric, video]
+    for query in ("listen to blinding lights by the weeknd on spotify", "lyrics of blindng lights by the weeknd",
+                  "the weeknd song blinding lights"):
+        song = _song_from_results(query, results).data
+        assert song["artist"] == "The Weeknd"
+        assert song["apple_path"] == "us/song/123"
+        assert song["lyrics_url"] == lyric.url
+        assert song["video_id"] == "1" * 11
+
+
+def test_bare_typo_needs_independent_evidence():
+    assert not _song_from_results("blindng lights", [_track("Blinding Lights", "The Weeknd")])
+
+
+def test_literal_song_title_beats_stripped_query_intent():
+    results = [_track("Love", "Nova"), _video("Nova - Love (Official Music Video)"), _track("Love Song", "Sol", "2")]
+    assert _song_from_results("love song", results).data["title"] == "Love Song"
+
+
+def test_high_ranked_recording_beats_late_duplicate_title_matches():
+    results = [_track("Lights", "Nova"), _video("Nova - Lights (Official Music Video)")]
+    results += [_result("Unrelated page", f"https://example.com/{i}", "example.com") for i in range(10)]
+    results += [_track("Lights", "Sol", "2"), _video("Sol - Lights (Official Video)", "2"),
+                _result("Sol - Lights Lyrics | Genius", "https://genius.com/sol-lights-lyrics", "genius.com")]
+    assert _song_from_results("lights", results).data["artist"] == "Nova"
+
+
+def test_corroborated_song_can_win_over_an_unrelated_wikipedia_entity():
+    from archer import views
+    from archer.query import classify
+
+    hero = views.Hero("entity", {"kind": "thing", "title": "Lights"})
+    track = _track("Lights", "Nova")
+    video = _video("Nova - Lights (Official Music Video)")
+    query = classify("lights")
+    assert views._music_choice(query, hero, [track]) == hero
+    chosen = views._music_choice(query, hero, [track, video])
+    assert chosen.kind == "song" and chosen.data["other"] == "Lights"

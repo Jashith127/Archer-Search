@@ -1,5 +1,6 @@
 """Render every hero template against canned upstream data, so template bugs fail here, not in the browser."""
 
+from tidbit_test_helper import loaded_search
 import asyncio
 import json
 import re
@@ -132,24 +133,24 @@ def client(tmp_path, monkeypatch):
 
 
 def test_weather_hero(client):
-    html = client.get("/search", params={"q": "weather bengaluru"}).text
+    html = loaded_search(client, params={"q": "weather bengaluru"}).text
     assert "hero-weather" in html and "Bengaluru, Karnataka, India" in html and "97%" in html
 
 
 def test_time_hero(client):
-    html = client.get("/search", params={"q": "time in bengaluru"}).text
+    html = loaded_search(client, params={"q": "time in bengaluru"}).text
     assert "hero-time" in html and 'data-clock-tz="Asia/Kolkata"' in html
 
 
 def test_define_hero(client):
-    html = client.get("/search", params={"q": "define serendipity"}).text
+    html = loaded_search(client, params={"q": "define serendipity"}).text
     hero = html.split("hero-define")[1].split("</section>")[0]
     assert "A fortunate discovery." in hero and "Pure serendipity." in hero
     assert "<b>" not in hero and "<a href='/wiki" not in hero   # Wiktionary HTML is stripped
 
 
 def test_entity_hero(client):
-    html = client.get("/search", params={"q": "zendaya"}).text
+    html = loaded_search(client, params={"q": "zendaya"}).text
     assert "hero-entity--person" in html
     assert "Tom Holland" in html          # 'mul' label fallback
     assert "178 cm" in html and "Oakland" in html and "Instagram" in html
@@ -167,7 +168,7 @@ def test_typo_follows_wikipedia_suggestion(client):
         return upstream(request)
 
     app.state.ext = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    html = client.get("/search", params={"q": "zendeya"}).text
+    html = loaded_search(client, params={"q": "zendeya"}).text
     assert "hero-entity--person" in html and "Did you mean" in html and "Tom Holland" in html
 
 
@@ -182,7 +183,7 @@ def test_wide_logo_is_not_cropped_as_poster(client):
         return upstream(request)
 
     app.state.ext = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    html = client.get("/search", params={"q": "bojack horseman"}).text
+    html = loaded_search(client, params={"q": "bojack horseman"}).text
     assert "hero-entity--tv" in html and "is-logo" in html and "is-poster" not in html
 
 
@@ -222,7 +223,7 @@ def test_music_has_separate_video_spotify_and_lyrics_cards(client):
 
     app.state.ext = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     wiki._entity_cache._data.clear()
-    html = client.get("/search", params={"q": "Example Song"}).text
+    html = loaded_search(client, params={"q": "Example Song"}).text
     assert "player--video" in html and "music-embed--spotify" in html
     assert "music-service--spotify" not in html
     assert "music-lyrics" in html and "Example+Song+lyrics" in html
@@ -242,7 +243,7 @@ def test_song_without_spotify_id_has_discovery_card_not_formed_fact(client):
 
     app.state.ext = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     wiki._entity_cache._data.clear()
-    html = client.get("/search", params={"q": "Ghost Town"}).text
+    html = loaded_search(client, params={"q": "Ghost Town"}).text
     assert "music-service--spotify" in html and "Search on Spotify" in html
     assert "Formed" not in html
 
@@ -255,22 +256,22 @@ def test_song_without_spotify_id_has_discovery_card_not_formed_fact(client):
     ("y=x^2", "hero-graph"), ("track EE123456789IN", "hero-track"),
 ])
 def test_local_heroes(client, q, marker):
-    assert marker in client.get("/search", params={"q": q}).text
+    assert marker in loaded_search(client, params={"q": q}).text
 
 
 def test_crypto_hero(client):
-    html = client.get("/search", params={"q": "bitcoin price"}).text
+    html = loaded_search(client, params={"q": "bitcoin price"}).text
     assert "hero-crypto" in html and "₹79,07,309.00" in html    # lakh/crore digit grouping
     assert "₹157.00 L Cr" in html and "Rank #1" in html and 'class="cx-line"' in html
 
 
 def test_translate_hero(client):
-    html = client.get("/search", params={"q": "thank you in kannada"}).text
+    html = loaded_search(client, params={"q": "thank you in kannada"}).text
     assert "hero-translate" in html and "ಧನ್ಯವಾದಗಳು" in html and "English" in html
 
 
 def test_places_hero_renders_immediately(client):
-    html = client.get("/search", params={"q": "cafes in indiranagar"}).text
+    html = loaded_search(client, params={"q": "cafes in indiranagar"}).text
     assert "hero-places" in html and 'data-places-cat="cafe"' in html and 'data-places-area="indiranagar"' in html
     assert "place--skeleton" in html   # places arrive via /api/places; Overpass must not hold the page
 
@@ -321,7 +322,7 @@ def test_country_leads_with_flag_and_about_is_inline(client):
         return upstream(request)
 
     app.state.ext = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    html = client.get("/search", params={"q": "india"}).text
+    html = loaded_search(client, params={"q": "india"}).text
     assert 'class="collage-main collage-flag"' in html
     assert "Special:FilePath/Flag%20of%20India.svg" in html
     # One fact only (Capital): sparse layout, About moves to the right of the media.
@@ -338,25 +339,25 @@ def test_sparse_topic_shows_types_as_tags(client):
         return upstream(request)
 
     app.state.ext = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    html = client.get("/search", params={"q": "red john"}).text
+    html = loaded_search(client, params={"q": "red john"}).text
     assert 'class="tag-chip"' in html and "fictional human" in html and "television character" in html
     assert "is-sparse" in html and 'class="tiles"' not in html     # no giant lone "Type" tile
     assert 'href="#u-flag"' in html or "hero-badge-icon" in html
 
 
 def test_entity_badges_and_tile_icons(client):
-    html = client.get("/search", params={"q": "zendaya"}).text
+    html = loaded_search(client, params={"q": "zendaya"}).text
     assert "Person" in html and 'href="#u-calendar"' in html          # Age tile icon
     assert 'href="#b-instagram"' in html                                  # brand logo on link chip
     assert "tile--lead" in html
     assert "Facebook" not in html                                          # dropped from link chips
-    assert '<details class="about" open>' in html                          # rich panel: About below, expanded
+    assert 'class="about entity-about"' in html and 'class="about-body"' in html  # rich panel: About below
     x_chip = html.split('link-chip--x', 1)[1].split("</a>", 1)[0]
     assert 'aria-label="X"' in x_chip and ">X<" not in x_chip               # X is logo-only
 
 
 def test_results_header_has_pixel_mark(client):
-    html = client.get("/search", params={"q": "zendaya"}).text
+    html = loaded_search(client, params={"q": "zendaya"}).text
     assert 'class="brand"' in html and 'class="kbd"' not in html
     brand = html.split('class="brand"', 1)[1].split("</a>", 1)[0]
     assert brand.count('class="px-on"') == 23 and brand.count('class="px-off"') == 26   # full 7x7 matrix
@@ -395,7 +396,7 @@ def test_software_detected_by_properties(client):
         return upstream(request)
 
     app.state.ext = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    html = client.get("/search", params={"q": "python"}).text
+    html = loaded_search(client, params={"q": "python"}).text
     assert "hero-entity--software" in html and "3.15.0" in html
 
 
@@ -405,7 +406,7 @@ def test_places_area_spelling_from_results(client):
          "engines": ["duckduckgo"]} for i in range(3)]}
     app.state.searx = SearXNG(httpx.AsyncClient(base_url=settings.searxng_url,
                                                 transport=httpx.MockTransport(lambda r: httpx.Response(200, json=reply))))
-    html = client.get("/search", params={"q": "cafes in indranagar"}).text
+    html = loaded_search(client, params={"q": "cafes in indranagar"}).text
     assert 'data-places-area="Indiranagar"' in html and "you typed “indranagar”" in html
 
 
@@ -416,12 +417,12 @@ def test_failed_source_shows_notice(client):
         return upstream(request)
 
     app.state.ext = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    html = client.get("/search", params={"q": "weather bengaluru"}).text
+    html = loaded_search(client, params={"q": "weather bengaluru"}).text
     assert "Open-Meteo didn't respond" in html and "hero-weather" not in html
 
 
 def test_sun_hero(client):
-    html = client.get("/search", params={"q": "sunset bengaluru"}).text
+    html = loaded_search(client, params={"q": "sunset bengaluru"}).text
     assert "hero-sun" in html and "18:02" in html and "11 h 53 min" in html
 
 
@@ -430,7 +431,7 @@ def test_quick_answer_for_questions(client):
                                          "answer": "Kneading is a behavior frequently observed in domestic cats."}]}
     app.state.searx = SearXNG(httpx.AsyncClient(base_url=settings.searxng_url,
                                                 transport=httpx.MockTransport(lambda r: httpx.Response(200, json=reply))))
-    html = client.get("/search", params={"q": "why do cats knead"}).text
+    html = loaded_search(client, params={"q": "why do cats knead"}).text
     assert "hero-answer" in html and "Kneading is a behavior" in html
 
 
@@ -446,10 +447,10 @@ def test_country_and_chemical_kinds(client):
         return [{"mainsnak": {"snaktype": "value", "datavalue": {"type": "string", "value": v}}, "rank": "normal"}]
 
     app.state.ext = entity_with({"P31": [item("Q11173")], "P274": string("H2O")})
-    assert "H₂O" in client.get("/search", params={"q": "water"}).text
+    assert "H₂O" in loaded_search(client, params={"q": "water"}).text
     wiki._entity_cache._data.clear()
     app.state.ext = entity_with({"P31": [item("Q6256")], "P36": [item("Q17042")]})
-    html = client.get("/search", params={"q": "india"}).text
+    html = loaded_search(client, params={"q": "india"}).text
     assert "hero-entity--country" in html and "Capital" in html
 
 
@@ -516,7 +517,7 @@ def test_ai_model_matching():
 def test_ai_model_hero(client):
     app.state.ext = httpx.AsyncClient(transport=httpx.MockTransport(
         lambda r: httpx.Response(200, content=epoch_zip()) if r.url.host == "epoch.ai" else upstream(r)))
-    html = client.get("/search", params={"q": "claude opus 4.5"}).text
+    html = loaded_search(client, params={"q": "claude opus 4.5"}).text
     assert "hero-aimodel" in html and "24 Nov 2025" in html and "Closed weights" in html
     assert "Claude Opus 4" in html                                        # family
     assert ">Claude Opus 4.1</a>" in html and ">Claude Opus 4.6</a>" in html  # previous / succeeded by
@@ -563,7 +564,7 @@ def test_ai_model_price_chart(client):
         else httpx.Response(200, json=OPENROUTER) if r.url.host == "openrouter.ai"
         else httpx.Response(200, json={"date": "2026-10-13", "rates": {"INR": 88.21}}) if r.url.host == "api.frankfurter.app"
         else upstream(r)))
-    html = client.get("/search", params={"q": "claude opus 4.5"}).text
+    html = loaded_search(client, params={"q": "claude opus 4.5"}).text
     assert "SWE-bench Verified" in html and "76.7%" in html
     assert "by API price" in html and "Token pricing" not in html and "Cost / point" not in html
     assert "Estimate a workload" not in html and "data-am-cur" not in html  # no calculator or currency switch
@@ -596,14 +597,14 @@ def test_unbenchmarked_model_card(client):
         else httpx.Response(200, json=OPENROUTER) if r.url.host == "openrouter.ai"
         else httpx.Response(200, json={"date": "2026-12-12", "rates": {"INR": 88.21}}) if r.url.host == "api.frankfurter.app"
         else upstream(r)))
-    html = client.get("/search", params={"q": "gpt 5.2"}).text
+    html = loaded_search(client, params={"q": "gpt 5.2"}).text
     assert "hero-aimodel am-pending" in html and ">GPT-5.2</h1>" in html
     assert "Not benchmarked yet" in html and "Listed 11 Dec 2026" in html
     assert "400K" in html and "₹706" in html and "₹3,528" in html          # context, and $8 / $40 in rupees
     assert 'href="/search?q=GPT-5.1"' in html and "ECI <b>149</b>" in html
     assert "faster than GPT-5.1" in html and "https://openrouter.ai/openai/gpt-5.2" in html
     assert "data-am-plot" not in html                                       # no empty chart
-    html = client.get("/search", params={"q": "gpt 5.1"}).text
+    html = loaded_search(client, params={"q": "gpt 5.1"}).text
     assert "am-pending" not in html and "data-am-plot" in html              # a scored model keeps its full card
 
 
@@ -626,7 +627,7 @@ def test_swe_bench_tab_is_pinned():
 
 
 def test_ai_model_unavailable_falls_back_to_entity(client):
-    html = client.get("/search", params={"q": "zendaya"}).text            # epoch.ai 404s in `upstream`
+    html = loaded_search(client, params={"q": "zendaya"}).text            # epoch.ai 404s in `upstream`
     assert "hero-entity" in html and "hero-aimodel" not in html
 
 
@@ -648,7 +649,7 @@ SONY_LISTINGS = [
 
 def test_product_hero_from_store_listings(client):
     app.state.searx = SearXNG(httpx.AsyncClient(base_url=settings.searxng_url, transport=searxng_reply(SONY_LISTINGS)))
-    html = client.get("/search", params={"q": "sony wh-1000xm5"}).text
+    html = loaded_search(client, params={"q": "sony wh-1000xm5"}).text
     assert "hero-product" in html and "Sony WH-1000XM5" in html and "Headphones" in html
     assert "₹24,990" in html and "to ₹34,990" in html and "lowest at Croma" in html
     assert "SoundGuys" in html and "8.5/10" in html and "Video reviews" in html
@@ -685,7 +686,7 @@ def test_product_hero_from_wikidata(client):
     app.state.searx = SearXNG(httpx.AsyncClient(base_url=settings.searxng_url, transport=searxng_reply([
         {"title": "Apple iPhone 16 Pro (Desert Titanium, 256 GB)", "url": "https://www.flipkart.com/iphone-16-pro/p/3",
          "content": "₹1,19,900 ; A18 Pro Chip, 6 Core Processor", "engines": ["google"]}])))
-    html = client.get("/search", params={"q": "iphone 16 pro price"}).text
+    html = loaded_search(client, params={"q": "iphone 16 pro price"}).text
     assert "hero-product" in html and "iPhone 16 Pro" in html and "Smartphone" in html
     assert "https://upload.wikimedia.org/i16.png" in html                    # the SVG drawing's PNG render
     assert "iPhone 15 Pro" in html and "iPhone 17 Pro" in html                # model line
@@ -724,7 +725,7 @@ def game_wikidata(request):
 
 def test_video_game_gets_its_own_panel(client):
     app.state.ext = httpx.AsyncClient(transport=httpx.MockTransport(game_wikidata))
-    html = client.get("/search", params={"q": "elden ring"}).text
+    html = loaded_search(client, params={"q": "elden ring"}).text
     assert "hero-game" in html and "Video game" in html and "hero-entity--software" not in html
     assert 'data-game-appid="1245620"' in html and "youtube-nocookie.com/embed/E3Huy2cdih0" in html
     assert "store.playstation.com/en-in/product/EP0700-PPSA04609_00-ELDENRING0000000" in html     # its own store page
@@ -883,7 +884,7 @@ def motorsport_upstream(request: httpx.Request) -> httpx.Response:
 
 def test_car_gets_a_car_centric_panel_with_one_matted_hero_picture(client):
     app.state.ext = httpx.AsyncClient(transport=httpx.MockTransport(motorsport_upstream))
-    html = client.get("/search", params={"q": "Porsche 911"}).text
+    html = loaded_search(client, params={"q": "Porsche 911"}).text
     assert "hero-car" in html and ">Car<" in html and "hero-entity--product" not in html
     assert 'class="ms-stage ms-stage--car"' in html and 'class="ms-shot"' in html
     assert "sports car" in html and "340 km/h" in html and "1.5 million" in html
@@ -897,7 +898,7 @@ def test_car_model_is_not_filed_under_product():
 
 def test_racing_series_panel_tags_its_discipline(client):
     app.state.ext = httpx.AsyncClient(transport=httpx.MockTransport(motorsport_upstream))
-    html = client.get("/search", params={"q": "24 hours of le mans"}).text
+    html = loaded_search(client, params={"q": "24 hours of le mans"}).text
     assert "hero-race" in html and "Racing series" in html
     assert ">Endurance<" in html                            # one tag, not three overlapping spellings
     assert "Ferrari 499P" in html and "1923" in html
@@ -913,11 +914,11 @@ def test_discipline_tags_collapse_overlapping_names():
 
 def test_formula_one_driver_and_team_get_their_own_panels(client):
     app.state.ext = httpx.AsyncClient(transport=httpx.MockTransport(motorsport_upstream))
-    driver = client.get("/search", params={"q": "max verstappen"}).text
+    driver = loaded_search(client, params={"q": "max verstappen"}).text
     assert 'class="hero hero-entity hero-f1 is-driver"' in driver and "Formula One driver" in driver
     assert 'data-f1-title="Max Verstappen"' in driver and "Scuderia Ferrari" in driver
     assert "30 September 1997" in driver
-    team = client.get("/search", params={"q": "scuderia ferrari"}).text
+    team = loaded_search(client, params={"q": "scuderia ferrari"}).text
     assert 'class="hero hero-entity hero-f1 is-team"' in team and "Formula One team" in team
     assert "Maranello" in team and "1929" in team
 
@@ -932,9 +933,9 @@ def test_a_racing_driver_without_formula_one_stays_a_person(client):
 
 def test_grand_prix_and_circuit_get_their_own_panels(client):
     app.state.ext = httpx.AsyncClient(transport=httpx.MockTransport(motorsport_upstream))
-    gp = client.get("/search", params={"q": "monaco grand prix"}).text
+    gp = loaded_search(client, params={"q": "monaco grand prix"}).text
     assert 'data-f1-gp="Monaco Grand Prix"' in gp and ">Grand Prix<" in gp and ">Formula One<" in gp
-    circuit = client.get("/search", params={"q": "silverstone circuit"}).text
+    circuit = loaded_search(client, params={"q": "silverstone circuit"}).text
     assert "hero-circuit" in circuit and 'data-f1-circuit="Silverstone Circuit"' in circuit
     assert 'data-lat="52.0786"' in circuit and "5.891 km" in circuit and "1948" in circuit
 
@@ -1161,12 +1162,12 @@ def test_f1_panel_arrives_as_skeletons_with_nothing_live_or_spoiling_in_it(clien
     click, so opening the page on the Saturday after a session cannot spoil it."""
     f1_caches()
     app.state.ext = httpx.AsyncClient(transport=httpx.MockTransport(calendar))
-    html = client.get("/search", params={"q": "max verstappen"}).text
+    html = loaded_search(client, params={"q": "max verstappen"}).text
     for hook in ("data-f1-standing", "data-f1-form", "data-f1-career", "data-f1-next", "data-f1-quali", "data-f1-plate"):
         assert hook in html, hook
     assert "f1-quali-grid" not in html and "1:31.373" not in html
     assert "flagcdn.com/nl.svg" in html                        # the nationality flag
-    car = client.get("/search", params={"q": "porsche 911"}).text
+    car = loaded_search(client, params={"q": "porsche 911"}).text
     assert "ms-facts" in car and "#b-car-porsche" in car and "From 1963" in car
 
 
@@ -1214,13 +1215,14 @@ def test_facts_take_the_form_of_what_they_hold():
     assert (age["num"], age["unit"], age["sub"]) == ("30", "years", "Born 1 September 1996")
     people = shape({"label": "Members", "value": "Ann Lee, Bo Ray, Cy Diaz, Di Fox"}, today)
     assert [p["initials"] for p in people["people"]] == ["AL", "BR", "CD"] and people["more"] == 1
+    assert [p["name"] for p in people["remaining_people"]] == ["Di Fox"]
     assert shape({"label": "Genre", "value": "drama, comedy"}, today)["tags"] == ["Drama", "Comedy"]
     assert shape({"label": "Born in", "value": "Oakland"}, today)["shape"] == "place"
     assert shape({"label": "Scientific name", "value": "Panthera leo"}, today)["shape"] == "text"
 
 
 def test_entity_facts_are_shaped(client):
-    html = client.get("/search", params={"q": "zendaya"}).text
+    html = loaded_search(client, params={"q": "zendaya"}).text
     assert "fact--measure" in html and "fact--place" in html and "fact--people" in html
     assert 'class="monogram"' in html and ">Tom Holland</span>" in html
     assert 'class="subject-icon" aria-hidden="true"' in html                # the label stays beside the graphical mark
@@ -1228,24 +1230,24 @@ def test_entity_facts_are_shaped(client):
 
 
 def test_time_and_sun_draw_day_rails(client):
-    html = client.get("/search", params={"q": "sunrise bengaluru"}).text
+    html = loaded_search(client, params={"q": "sunrise bengaluru"}).text
     rail = html.split('class="dayrails"')[1].split("</section>")[0]
     assert rail.count('class="dayrail is-sun"') == 2 and "is-day" in rail and "dayrail-now" in rail
-    time = client.get("/search", params={"q": "time in bengaluru"}).text
+    time = loaded_search(client, params={"q": "time in bengaluru"}).text
     assert 'class="dayrails"' in time and "is-now" in time
 
 
 def test_colour_has_shades_and_contrast(client):
-    html = client.get("/search", params={"q": "#1a73e8"}).text
+    html = loaded_search(client, params={"q": "#1a73e8"}).text
     assert html.count('class="swatch-step') == 9 and "swatch-step is-self" in html
     assert "White text: 4.5:1 contrast" in html and "Black text: 4.6:1 contrast" in html                                 # white text on #1a73e8
 
 
 def test_weather_days_and_crypto_range_use_pixel_bars(client):
     assert html_has(client, "weather bengaluru", 'class="rangebar"')
-    html = client.get("/search", params={"q": "bitcoin price"}).text
+    html = loaded_search(client, params={"q": "bitcoin price"}).text
     assert "cx-range" in html and "rangebar-at" in html and "24h high" not in html   # the range replaces the two tiles
 
 
 def html_has(client, q, marker):
-    return marker in client.get("/search", params={"q": q}).text
+    return marker in loaded_search(client, params={"q": q}).text

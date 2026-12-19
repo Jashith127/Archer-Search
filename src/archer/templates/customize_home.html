@@ -1,0 +1,172 @@
+{# Start page: the second layer of Overview (#overview/start-page). The draft controls sit beside
+   the real Home page in a live preview. Every field keeps its /api/settings/home name. #}
+{% macro dot_glyph(rows) -%}
+<span class="c-hg" aria-hidden="true">{% for row in rows %}{% for cell in row %}<i{% if cell == "1" %} class="is-lit"{% endif %}></i>{% endfor %}{% endfor %}</span>
+{%- endmacro %}
+<div class="c-home">
+  <header class="c-head">
+    <div class="pane-title">
+      <div class="c-home-title">
+        <a class="c-home-back" href="#overview"><svg aria-hidden="true"><use href="#c-back"/></svg>Overview</a>
+        <h1 id="h-start-page">Start page</h1>
+      </div>
+    </div>
+    <p class="c-head-sub">What the page you open Archer on looks like. Changes show in the preview first and apply when you save.</p>
+  </header>
+
+  <div class="c-home-editor">
+    <section class="c-home-preview" aria-labelledby="h-home-preview">
+      <h2 id="h-home-preview">Live preview</h2>
+      <div class="c-home-viewport">
+        <iframe title="Archer Home live preview" data-home-frame></iframe>
+      </div>
+    </section>
+
+    <form class="c-home-form" data-home-settings novalidate>
+      <fieldset data-home-controls disabled>
+        <section class="c-home-group" aria-labelledby="h-home-shortcuts">
+          <div class="c-home-group-head">
+            <h2 id="h-home-shortcuts">Shortcuts</h2>
+            <p>Up to eight sites beside History and Settings. Shortcut changes save immediately.</p>
+          </div>
+          <ul class="c-home-shortcuts" data-shortcut-list hidden></ul>
+          <p data-shortcut-status role="status" class="c-home-status"></p>
+          <button type="button" class="c-button" data-shortcut-add hidden>Add shortcut</button>
+          <button type="button" class="c-button" data-shortcut-retry hidden>Retry shortcuts</button>
+        </section>
+
+        <section class="c-home-group" aria-labelledby="h-home-mode">
+          <div class="c-home-group-head">
+            <h2 id="h-home-mode">Mode</h2>
+            <p>What the composer does on the Start page.</p>
+          </div>
+          <div class="c-home-modes" role="radiogroup" aria-label="Home mode">
+            <label class="c-home-mode">
+              <input type="radio" name="mode" value="both" id="home-mode-both">
+              <span class="c-home-mode-art" aria-hidden="true">{{ dot_glyph(["1111111", "1001001", "1011101", "1001001", "1111111"]) }}</span>
+              <span class="c-home-mode-text"><b>Search and AI</b><small>Both, switched under the composer.</small></span>
+            </label>
+            <label class="c-home-mode">
+              <input type="radio" name="mode" value="search" id="home-mode-search">
+              <span class="c-home-mode-art" aria-hidden="true">{{ dot_glyph(["1111111", "1000001", "1000001", "1000001", "1111111"]) }}</span>
+              <span class="c-home-mode-text"><b>Search only</b><small>One composer that always searches.</small></span>
+            </label>
+            <label class="c-home-mode">
+              <input type="radio" name="mode" value="ai" id="home-mode-ai">
+              <span class="c-home-mode-art" aria-hidden="true">{{ dot_glyph(["0001000", "0011100", "0111110", "0011100", "0001000"]) }}</span>
+              <span class="c-home-mode-text"><b>AI Mode only</b><small>One composer that always asks.</small></span>
+            </label>
+          </div>
+        </section>
+
+        <section class="c-home-group" aria-labelledby="h-home-bg">
+          <div class="c-home-group-head">
+            <h2 id="h-home-bg">Background</h2>
+            <p>The plane behind the composer, logo and text.</p>
+          </div>
+          <div class="c-home-bgs" role="radiogroup" aria-label="Background">
+            <label class="c-home-bg">
+              <input type="radio" name="background" value="default" id="home-bg-default">
+              <span class="c-home-bg-art" aria-hidden="true">
+                <svg viewBox="0 0 64 40" preserveAspectRatio="none"><rect width="64" height="40" fill="#0b0b0b"/><g fill="#dedede" opacity=".55"><rect x="16" y="12" width="2" height="2" rx=".6"/><rect x="21" y="12" width="2" height="2" rx=".6"/><rect x="26" y="12" width="2" height="2" rx=".6"/><rect x="16" y="17" width="2" height="2" rx=".6"/><rect x="21" y="17" width="2" height="2" rx=".6" opacity=".4"/><rect x="26" y="17" width="2" height="2" rx=".6"/><rect x="16" y="22" width="2" height="2" rx=".6" opacity=".4"/><rect x="21" y="22" width="2" height="2" rx=".6"/><rect x="26" y="22" width="2" height="2" rx=".6" opacity=".4"/></g></svg>
+              </span>
+              <span class="c-home-bg-text"><b>Archer default</b><small>Dark plane</small></span>
+            </label>
+            <label class="c-home-bg">
+              <input type="radio" name="background" value="color" id="home-bg-color">
+              <span class="c-home-bg-art c-home-bg-art--color" data-home-swatch-color aria-hidden="true"></span>
+              <span class="c-home-bg-text"><b>Colour</b><small>One flat fill</small></span>
+            </label>
+            <label class="c-home-bg">
+              <input type="radio" name="background" value="photo" id="home-bg-photo">
+              <span class="c-home-bg-art" aria-hidden="true">
+                <svg viewBox="0 0 64 40" preserveAspectRatio="none"><rect width="64" height="40" fill="#26343f"/><rect y="27" width="64" height="13" fill="#17212a"/><rect x="45" y="8" width="6" height="6" rx="1" fill="#e3ae68"/><path d="M0 32 18 18l14 14z" fill="#33474d"/><path d="M22 34 42 22l22 12z" fill="#2a3b42"/></svg>
+              </span>
+              <span class="c-home-bg-text"><b>Photo</b><small>Covered, dimmed</small></span>
+            </label>
+            <label class="c-home-bg">
+              <input type="radio" name="background" value="dots" id="home-bg-dots">
+              <span class="c-home-bg-art" aria-hidden="true">
+                <svg viewBox="0 0 64 40" preserveAspectRatio="none"><rect width="64" height="40" fill="#0b0b0b"/><g><rect x="9" y="9" width="5" height="5" rx="1.4" fill="#dedede" opacity=".85"/><rect x="17" y="9" width="5" height="5" rx="1.4" fill="#dedede" opacity=".6"/><rect x="25" y="9" width="5" height="5" rx="1.4" fill="#e3ae68" opacity=".8"/><rect x="33" y="9" width="5" height="5" rx="1.4" fill="#dedede" opacity=".35"/><rect x="41" y="9" width="5" height="5" rx="1.4" fill="#dedede" opacity=".2"/><rect x="49" y="9" width="5" height="5" rx="1.4" fill="#dedede" opacity=".12"/><rect x="9" y="17" width="5" height="5" rx="1.4" fill="#dedede" opacity=".55"/><rect x="17" y="17" width="5" height="5" rx="1.4" fill="#e3ae68" opacity=".7"/><rect x="25" y="17" width="5" height="5" rx="1.4" fill="#dedede" opacity=".7"/><rect x="33" y="17" width="5" height="5" rx="1.4" fill="#dedede" opacity=".5"/><rect x="41" y="17" width="5" height="5" rx="1.4" fill="#dedede" opacity=".28"/><rect x="49" y="17" width="5" height="5" rx="1.4" fill="#dedede" opacity=".14"/><rect x="9" y="25" width="5" height="5" rx="1.4" fill="#dedede" opacity=".3"/><rect x="17" y="25" width="5" height="5" rx="1.4" fill="#dedede" opacity=".5"/><rect x="25" y="25" width="5" height="5" rx="1.4" fill="#dedede" opacity=".4"/><rect x="33" y="25" width="5" height="5" rx="1.4" fill="#dedede" opacity=".3"/><rect x="41" y="25" width="5" height="5" rx="1.4" fill="#dedede" opacity=".18"/><rect x="49" y="25" width="5" height="5" rx="1.4" fill="#dedede" opacity=".1"/></g></svg>
+              </span>
+              <span class="c-home-bg-text"><b>Dots</b><small>Picture as dots</small></span>
+            </label>
+          </div>
+          <div class="c-home-extra">
+            <div class="c-home-color" data-home-color hidden>
+              <label for="home-color">Background colour</label>
+              <span class="c-home-color-ctl">
+                <span class="c-home-color-hex" data-home-color-value>#172921</span>
+                <input type="color" name="color" id="home-color" value="#172921">
+              </span>
+            </div>
+            <div class="c-home-upload" data-home-upload hidden>
+              <div class="c-home-upload-text"><span>Wallpaper</span><small id="home-file-help">JPEG, PNG or WebP, up to 20 MB.</small></div>
+              <div class="c-home-file-actions">
+                <label class="c-button c-home-file">
+                  <span data-home-file-label>Choose image</span>
+                  <input type="file" name="file" accept="image/jpeg,image/png,image/webp" aria-label="Wallpaper image" aria-describedby="home-file-help">
+                </label>
+                <button type="button" class="c-button c-button--quiet" data-home-remove hidden>Remove image</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="c-home-group" aria-labelledby="h-home-look">
+          <div class="c-home-group-head">
+            <h2 id="h-home-look">Visibility and text</h2>
+            <p>What shows around the composer.</p>
+          </div>
+          <div class="c-list c-home-vis">
+            <div class="c-row c-row--switch">
+              <div class="c-label"><label for="home-animation">Animate bottom dots</label><p>The dot field drifts and follows the pointer.</p></div>
+              <div class="c-control"><input type="checkbox" role="switch" class="c-switch" id="home-animation" name="animation"></div>
+            </div>
+            <div class="c-row c-row--switch">
+              <div class="c-label"><label for="home-logo">Show Archer logo</label><p>The pixel mark above the composer.</p></div>
+              <div class="c-control"><input type="checkbox" role="switch" class="c-switch" id="home-logo" name="logo"></div>
+            </div>
+            <div class="c-row c-row--switch">
+              <div class="c-label"><label for="home-greeting">Show greeting</label><p>The headline and secondary text above the composer.</p></div>
+              <div class="c-control"><input type="checkbox" role="switch" class="c-switch" id="home-greeting" name="greeting"></div>
+            </div>
+          </div>
+          <div class="c-home-words">
+            <label class="c-home-field" for="home-headline">
+              <span>Greeting</span>
+              <input id="home-headline" name="headline" type="text" maxlength="80" placeholder="Time-of-day greeting">
+            </label>
+            <label class="c-home-field" for="home-subtitle">
+              <span>Secondary text</span>
+              <input id="home-subtitle" name="subtitle" type="text" maxlength="80" placeholder="What are you looking for?">
+            </label>
+          </div>
+          <p class="c-home-note">Left empty, the greeting follows the time of day and the secondary text reads “What are you looking for?”.</p>
+        </section>
+      </fieldset>
+      <p class="c-home-status" data-home-status role="status">Loading Home settings…</p>
+      <div class="c-home-actions">
+        <button type="button" class="c-button c-button--quiet" data-home-reset disabled>Restore defaults</button>
+        <button type="button" class="c-button" data-home-retry hidden>Retry</button>
+      </div>
+    </form>
+  </div>
+  <dialog class="c-shortcut-dialog" data-shortcut-dialog aria-labelledby="h-shortcut-dialog">
+    <form data-shortcut-form novalidate>
+      <h2 id="h-shortcut-dialog">Add shortcut</h2>
+      <label class="c-home-field" for="shortcut-name">
+        <span>Name</span><input id="shortcut-name" name="name" maxlength="48" placeholder="Optional">
+      </label>
+      <label class="c-home-field" for="shortcut-url">
+        <span>URL</span><input id="shortcut-url" name="url" inputmode="url" maxlength="2048" spellcheck="false" placeholder="example.com" required>
+      </label>
+      <p class="c-home-status" data-shortcut-error role="alert"></p>
+      <div class="c-shortcut-actions">
+        <button type="button" class="c-button c-button--danger" data-shortcut-remove hidden>Remove</button>
+        <button type="button" class="c-button c-button--quiet" data-shortcut-cancel>Cancel</button>
+        <button type="submit" class="c-button c-button--primary" data-shortcut-save>Add</button>
+      </div>
+    </form>
+  </dialog>
+</div>

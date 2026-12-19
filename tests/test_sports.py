@@ -1,5 +1,6 @@
 """Club, league and esports panels on recorded ESPN, VLR.gg and Liquipedia replies (tests/fixtures)."""
 
+from tidbit_test_helper import loaded_search
 import asyncio
 import importlib.util
 from pathlib import Path
@@ -90,10 +91,10 @@ def test_league_api_has_table_and_round(client):
 
 
 def test_club_and_league_panels_render(client):
-    club = client.get("/search", params={"q": "arsenal"}).text
+    club = loaded_search(client, params={"q": "arsenal"}).text
     assert 'class="hero hero-entity hero-club is-football"' in club and 'data-club-league="Q9448"' in club
     assert "Emirates Stadium" in club and "data-sp-squad" in club
-    league = client.get("/search", params={"q": "premier league"}).text
+    league = loaded_search(client, params={"q": "premier league"}).text
     assert "hero-league" in league and 'data-league="Q9448"' in league
 
 
@@ -124,11 +125,11 @@ def test_other_games_come_from_liquipedia(client):
 
 
 def test_esports_panels_pick_valorant_or_the_generic_one(client):
-    sen = client.get("/search", params={"q": "sentinels"}).text
+    sen = loaded_search(client, params={"q": "sentinels"}).text
     assert "hero-val is-team" in sen and 'data-val-title="Sentinels (esports)"' in sen
-    tenz = client.get("/search", params={"q": "tenz"}).text
+    tenz = loaded_search(client, params={"q": "tenz"}).text
     assert "hero-val is-player" in tenz
-    faker = client.get("/search", params={"q": "faker"}).text
+    faker = loaded_search(client, params={"q": "faker"}).text
     assert "hero-es is-player" in faker and 'data-es-game="lol"' in faker
 
 
@@ -182,7 +183,7 @@ def test_vct_event_has_its_champion_final_and_standings(client):
 
 
 def test_vct_panel_renders_and_placements_keep_the_final_stage(client):
-    html = client.get("/search", params={"q": "vct 2024"}).text
+    html = loaded_search(client, params={"q": "vct 2024"}).text
     assert "hero-vct" in html and 'data-vct-year="2024"' in html and "VCT 2024" in html
     team = client.get("/api/esports", params={"title": "Sentinels (esports)", "role": "team", "game": "valorant"}).json()
     first = team["placements"][0]
@@ -193,12 +194,12 @@ def test_a_game_name_after_a_handle_finds_the_esports_panel(client):
     from archer.query import classify
     q = classify("tenz valorant")
     assert (q.entity_candidate, q.entity_hint) == ("tenz", ("esports:valorant", "esports"))
-    html = client.get("/search", params={"q": "tenz valorant"}).text
+    html = loaded_search(client, params={"q": "tenz valorant"}).text
     assert "hero-val is-player" in html
     # An organisation known for another game is drawn for the one the search names.
-    t1 = client.get("/search", params={"q": "t1 valorant"}).text
+    t1 = loaded_search(client, params={"q": "t1 valorant"}).text
     assert "hero-val is-team" in t1 and 'data-val-title="T1 (esports)"' in t1
-    assert "hero-es is-team" in client.get("/search", params={"q": "t1 esports"}).text
+    assert "hero-es is-team" in loaded_search(client, params={"q": "t1 esports"}).text
 
 
 def test_an_organisation_naming_no_game_is_checked_on_vlr(client, monkeypatch):
@@ -219,7 +220,7 @@ def test_a_sparse_esports_panel_is_compact(client, monkeypatch):
         return False
     monkeypatch.setattr(esports, "on_vlr", on_vlr)
     monkeypatch.setitem(fixture.PAGES, "Gen.G", ("Q24884615", "Esports organization", "logo", "Gen.G is a professional esports organization."))
-    html = client.get("/search", params={"q": "gen.g"}).text
+    html = loaded_search(client, params={"q": "gen.g"}).text
     assert "hero-es is-team" in html and "data-compact" in html and "data-es-info" not in html
 
 

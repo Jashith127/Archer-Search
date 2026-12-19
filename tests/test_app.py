@@ -1,5 +1,6 @@
 import re
 
+from tidbit_test_helper import loaded_search
 import httpx
 import pytest
 from fastapi.testclient import TestClient
@@ -51,7 +52,7 @@ def test_health(client):
 
 
 def test_search_renders_results_page(client):
-    html = client.get("/search", params={"q": "zendaya"}).text
+    html = loaded_search(client, params={"q": "zendaya"}).text
     assert "Zendaya - Wikipedia" in html
     assert "duckduckgo · google cse" in html          # engine attribution
     assert "Discussions" in html                      # reddit results grouped
@@ -60,18 +61,18 @@ def test_search_renders_results_page(client):
 
 
 def test_bang_goes_to_searxng(client):
-    resp = client.get("/search", params={"q": "!g zendaya"}, follow_redirects=False)
+    resp = loaded_search(client, params={"q": "!g zendaya"}, follow_redirects=False)
     assert resp.status_code == 302
     assert resp.headers["location"] == settings.results_url.format(q="%21g+zendaya")
 
 
 def test_calculator_hero(client):
-    html = client.get("/search", params={"q": "15% of 2400"}).text
+    html = loaded_search(client, params={"q": "15% of 2400"}).text
     assert "hero-calc" in html and ">360<" in html
 
 
 def test_unit_hero(client):
-    html = client.get("/search", params={"q": "5 feet in cm"}).text
+    html = loaded_search(client, params={"q": "5 feet in cm"}).text
     assert "hero-convert" in html and "152.4" in html
 
 
@@ -82,19 +83,19 @@ def test_currency_hero_from_searxng_answer(client):
             "answer": "100.0 USD = 9500.44928252 INR (1 United States dollar : 95.0044928252 Indian rupee)"}]})
 
     app.state.searx = SearXNG(fake(handler))
-    html = client.get("/search", params={"q": "100 usd to inr"}).text
+    html = loaded_search(client, params={"q": "100 usd to inr"}).text
     assert "hero-convert" in html and "9,500.45" in html and "Indian rupee" in html
 
 
 def test_static_assets_are_versioned(client):
     # New HTML must never be paired with a cached old stylesheet.
-    html = client.get("/search", params={"q": "zendaya"}).text
+    html = loaded_search(client, params={"q": "zendaya"}).text
     assert re.search(r'href="/static/archer\.css\?v=[0-9a-f]{8}"', html)
     assert re.search(r'src="/static/archer\.js\?v=[0-9a-f]{8}"', html)
 
 
 def test_page_has_security_headers(client):
-    resp = client.get("/search", params={"q": "zendaya"})
+    resp = loaded_search(client, params={"q": "zendaya"})
     assert "script-src 'self'" in resp.headers["content-security-policy"]
     assert resp.headers["referrer-policy"] == "no-referrer"
 
@@ -106,14 +107,16 @@ def test_home_offers_both_modes_and_settings(client, monkeypatch, key, warned):
     assert 'action="/search"' in html                      # works without JS; AI Mode switches the target
     assert 'data-home-mode="search"' in html and 'data-home-mode="ai"' in html
     assert 'class="home-settings" href="/app"' in html
-    assert 'data-home-try=' in html and 'class="searchbar-foot"' in html   # starters and the composer's mode row
+    assert 'href="/app#overview/start-page"' not in html
+    assert 'class="searchbar-foot"' in html                     # the composer's mode row and submit
+    assert 'data-home-try' not in html and 'home-try' not in html  # starter chips are gone
     assert ("AI Mode needs an API key" in html) is warned   # the only caption left, shown just without a key
     assert "data-home-clock" not in html and "home-keys" not in html
     assert "sk-test-secret-123" not in html                 # only readiness reaches the page, never the key
 
 
 def test_empty_search_goes_home(client):
-    resp = client.get("/search", params={"q": "  "}, follow_redirects=False)
+    resp = loaded_search(client, params={"q": "  "}, follow_redirects=False)
     assert resp.headers["location"] == "/"
 
 
@@ -122,7 +125,7 @@ def test_searxng_down_shows_notice(client):
         raise httpx.ConnectError("refused")
 
     app.state.searx = SearXNG(fake(handler))
-    html = client.get("/search", params={"q": "zendaya"}).text
+    html = loaded_search(client, params={"q": "zendaya"}).text
     assert "SearXNG unreachable" in html
 
 

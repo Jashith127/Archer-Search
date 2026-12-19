@@ -4,7 +4,7 @@
 <section class="ai-search" id="ai-search" data-snapshot="{{ ai.snapshot }}" data-csrf="{{ ai.csrf }}"
   data-configured="{{ 'true' if ai.configured else 'false' }}" data-consent="{{ 'true' if ai.consent else 'false' }}"
   data-default="{{ ai.default_mode }}" data-query="{{ v.q }}" data-fullview="{{ 'true' if ai_view else 'false' }}"
-  data-eligible="{{ 'true' if ai.eligible else 'false' }}" aria-label="Archer AI">
+  data-eligible="{{ 'true' if ai.eligible else 'false' }}"{% if v.pending %} data-tidbit-pending{% endif %} aria-label="Archer AI">
   {# AI Mode's bar: the same frame as the results page. The mode switcher (workspace.js) is the one way back to links. #}
   <header class="ai-full-top">
     <a class="ai-bar-brand" href="/" aria-label="Archer home">{{ pixel_mark(26) }}<b aria-hidden="true">Archer</b></a>
@@ -47,7 +47,7 @@
     {% endif %}
   </div>
 
-  <div class="ai-workspace" data-ai-workspace hidden>
+  <div class="ai-workspace" data-ai-workspace data-scroller hidden>
     <canvas class="ai-field" data-matrix="field" aria-hidden="true"></canvas>
     <div class="ai-reading">
       <div class="ai-main">

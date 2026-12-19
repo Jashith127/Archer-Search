@@ -337,6 +337,16 @@ document.addEventListener("DOMContentLoaded", () => {
 
   // ------------------------------------------------------------- dirty state
   const savebar = $("[data-savebar]");
+  let homeEditor, settingsSaving = false;
+  const homeControlsSavebar = () => homeEditor?.shown() && homeEditor.count() > 0;
+  const renderSavebar = count => {
+    const home = homeControlsSavebar() ? homeEditor : null;
+    const changes = home ? home.count() : count;
+    $("[data-dirty-count]", savebar).textContent = changes === 1 ? "1 change" : changes + " changes";
+    $("[data-save]", savebar).disabled = home ? !home.canSave() : settingsSaving;
+    $("[data-discard]", savebar).disabled = home ? !home.canDiscard() : settingsSaving;
+    savebar.hidden = !changes;
+  };
   // Tidbits: the count in the pane's head, and "Edited" on each switch that differs from what is saved.
   const renderTidbits = () => {
     const row = rows.find(r => r.dataset.kind === "tidbits");
@@ -363,8 +373,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const dirty = rows.filter(isDirty);
     rows.forEach(row => row.classList.toggle("is-dirty", dirty.includes(row)));
     const names = new Set(dirty.map(row => row.dataset.field));
-    $("[data-dirty-count]").textContent = names.size === 1 ? "1 change" : names.size + " changes";
-    savebar.hidden = !names.size;
+    renderSavebar(names.size);
   };
   const discard = () => {
     for (const row of rows) {
@@ -465,19 +474,24 @@ document.addEventListener("DOMContentLoaded", () => {
 
   if (savebar) {
     const save = async () => {
-      const button = $("[data-save]");
-      button.disabled = true;
+      if (homeControlsSavebar()) return homeEditor.save();
+      if (settingsSaving) return;
+      settingsSaving = true;
+      refreshDirty();
       try {
         if (await saveRows(rows)) discard();
       } catch (error) { toast(error.message, true); }
-      finally { button.disabled = false; }
+      finally { settingsSaving = false; refreshDirty(); }
     };
     $("[data-save]").addEventListener("click", save);
-    $("[data-discard]").addEventListener("click", discard);
+    $("[data-discard]").addEventListener("click", () => {
+      if (homeControlsSavebar()) homeEditor.discard();
+      else discard();
+    });
     document.addEventListener("keydown", event => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") { event.preventDefault(); save(); }
     });
-    addEventListener("beforeunload", event => { if (rows.some(isDirty)) event.preventDefault(); });
+    addEventListener("beforeunload", event => { if (homeEditor?.count() || rows.some(isDirty)) event.preventDefault(); });
   }
 
   // --------------------------------------------------- ChatGPT and Claude plans
@@ -1155,14 +1169,21 @@ document.addEventListener("DOMContentLoaded", () => {
     const panes = $$("[data-pane]");
     const toolbar = $(".c-toolbar");
     const show = () => {
-      const id = (location.hash || "#overview").slice(1).split("/")[0];
+      // A hash may name a nested layer: #overview/start-page is still the Overview pane.
+      const [id, view] = (location.hash || "#overview").slice(1).split("/");
       const pane = panes.find(p => p.dataset.pane === id) || panes[0];
       panes.forEach(p => { p.hidden = p !== pane; });
+      const layers = $$("[data-overview-view]", pane);
+      if (layers.length) {
+        const layer = layers.some(l => l.dataset.overviewView === view) ? view : "overview";
+        layers.forEach(l => { l.hidden = l.dataset.overviewView !== layer; });
+      }
       links.forEach(link => {
         const on = link.dataset.nav === pane.dataset.pane;
         link.setAttribute("aria-current", String(on));
         link.classList.toggle("is-active", on);
       });
+      window.dispatchEvent(new Event("archer-nav"));
       toTop();
     };
     addEventListener("hashchange", show);
@@ -1171,6 +1192,285 @@ document.addEventListener("DOMContentLoaded", () => {
       toolbar?.classList.toggle("is-scrolled", (host && scroller ? scroller.scrollTop : scrollY) > 4);
     }, { passive: true });
     show();
+    homeCustomizer();
+  }
+
+  function homeCustomizer() {
+    const form = $("[data-home-settings]");
+    if (!form) return;
+    const pane = form.closest("[data-pane]"), layer = form.closest("[data-overview-view]");
+    const frame = $("[data-home-frame]", layer || pane);
+    const controls = $("[data-home-controls]", form);
+    const reset = $("[data-home-reset]", form), retry = $("[data-home-retry]", form);
+    const remove = $("[data-home-remove]", form), status = $("[data-home-status]", form);
+    const fileLabel = $("[data-home-file-label]", form);
+    const file = form.elements.file;
+    const url = "/api/settings/home";
+    let saved, defaults, draft, loading = false, saving = false, uploading = false;
+
+    const usesImage = () => ["photo", "dots"].includes(draft.background);
+    const count = () => draft ? Object.keys(defaults).filter(key => draft[key] !== saved[key]).length : 0;
+    const canDiscard = () => count() > 0 && !saving && !uploading;
+    const canSave = () => canDiscard() && (!usesImage() || Boolean(draft.wallpaper));
+    const shown = () => !pane.hidden && !layer?.hidden;
+    const sendPreview = () => {
+      if (!draft) return;
+      const settings = usesImage() && !draft.wallpaper ? { ...draft, background: "default" } : draft;
+      frame.contentWindow?.postMessage({ type: "archer-home-preview", settings }, location.origin);
+    };
+    const update = (message = "") => {
+      for (const [key, value] of Object.entries(draft)) {
+        const field = form.elements.namedItem(key);
+        if (!field) continue;
+        // Radio groups come back as a RadioNodeList: setting value checks the matching radio.
+        if (field instanceof RadioNodeList) { if (field.value !== value) field.value = value; }
+        else if (field.type === "checkbox") field.checked = Boolean(value);
+        else if (field.value !== value) field.value = value;
+      }
+      const swatch = $("[data-home-swatch-color]", form);
+      if (swatch) swatch.style.setProperty("--sw", draft.color);
+      const hex = $("[data-home-color-value]", form);
+      if (hex) hex.textContent = draft.color.toUpperCase();
+      $("[data-home-color]", form).hidden = draft.background !== "color";
+      $("[data-home-upload]", form).hidden = !usesImage();
+      remove.hidden = !draft.wallpaper;
+      remove.disabled = uploading;
+      fileLabel.textContent = draft.wallpaper ? "Replace image" : "Choose image";
+      controls.disabled = saving;
+      reset.disabled = saving || uploading || Object.keys(defaults).every(key => draft[key] === defaults[key]);
+      const missing = usesImage() && !draft.wallpaper;
+      status.textContent = message || (uploading ? "Preparing wallpaper…" : missing ? "Choose a wallpaper image." : "");
+      refreshDirty();
+      sendPreview();
+    };
+    const load = async () => {
+      if (!shown() || draft || loading) return;
+      loading = true;
+      retry.hidden = true;
+      status.textContent = "Loading Home settings…";
+      if (!frame.hasAttribute("src")) frame.src = "/app/home-preview";
+      try {
+        const response = await fetch(url, { credentials: "same-origin", cache: "no-store" });
+        if (!response.ok) throw new Error();
+        ({ saved, defaults } = await response.json());
+        draft = { ...saved };
+        update();
+      } catch {
+        status.textContent = "Archer couldn't load the Home settings.";
+        retry.hidden = false;
+      } finally {
+        loading = false;
+      }
+    };
+    frame.addEventListener("load", sendPreview);
+    retry.addEventListener("click", load);
+
+
+    form.addEventListener("input", event => {
+      const field = event.target;
+      if (!draft || !(field.name in draft)) return;
+      draft[field.name] = field.type === "checkbox" ? field.checked : field.value;
+      update();
+    });
+    file.addEventListener("change", async () => {
+      const image = file.files[0];
+      if (!image) return;
+      file.value = "";
+      if (uploading) return;
+      uploading = true;
+      file.disabled = true;
+      update();
+      let message = "";
+      try {
+        draft.wallpaper = await prepareHomeWallpaper(image);
+      } catch (error) {
+        message = error.message;
+      } finally {
+        uploading = false;
+        file.disabled = false;
+        update(message);
+      }
+    });
+    remove.addEventListener("click", () => {
+      draft.wallpaper = "";
+      draft.background = "default";
+      update();
+      $('input[name="background"]:checked', form)?.focus();
+    });
+    reset.addEventListener("click", () => {
+      draft = { ...defaults };
+      update();
+    });
+    const save = async () => {
+      if (!canSave()) return;
+      saving = true;
+      update("Saving Home settings…");
+      let message;
+      try {
+        const { status: code, body } = await post(url, draft);
+        if (code !== 200) throw new Error("Check the Home settings and try again.");
+        saved = body;
+        draft = { ...saved };
+        message = "Home settings saved.";
+        toast("Saved and applied.");
+      } catch (error) {
+        message = error.message;
+      } finally {
+        saving = false;
+        update(message);
+      }
+    };
+    const discardHome = () => {
+      if (!canDiscard()) return;
+      draft = { ...saved };
+      update();
+    };
+    homeEditor = { shown, count, canSave, canDiscard, save, discard: discardHome };
+    form.addEventListener("submit", event => { event.preventDefault(); save(); });
+
+    // Render the real Home at viewport size, then scale the entire iframe into the editor.
+    const viewport = frame.parentElement;
+    const previewPanel = viewport.parentElement;
+    const fitPreview = () => {
+      if (!shown()) return;
+      const width = document.documentElement.clientWidth;
+      const height = document.documentElement.clientHeight;
+      const available = previewPanel.clientWidth - 2 * parseFloat(getComputedStyle(previewPanel).paddingInlineStart);
+      const scale = Math.min(available / width, 0.46);
+      viewport.style.width = width * scale + "px";
+      viewport.style.height = height * scale + "px";
+      frame.style.width = width + "px";
+      frame.style.height = height + "px";
+      frame.style.transform = `scale(${scale})`;
+    };
+    const observer = new ResizeObserver(fitPreview);
+    observer.observe(previewPanel);
+    addEventListener("resize", fitPreview);
+
+    const loadShortcuts = homeShortcutEditor(form, frame);
+    const navigate = () => {
+      refreshDirty();
+      if (!shown()) return;
+      fitPreview();
+      load();
+      loadShortcuts();
+    };
+    addEventListener("archer-nav", navigate);
+    navigate();
+  }
+
+  function homeShortcutEditor(parent, frame) {
+    const path = "/api/home/shortcuts";
+    const list = $("[data-shortcut-list]", parent);
+    const add = $("[data-shortcut-add]", parent);
+    const retry = $("[data-shortcut-retry]", parent);
+    const status = $("[data-shortcut-status]", parent);
+    const dialog = $("[data-shortcut-dialog]");
+    const form = $("[data-shortcut-form]", dialog);
+    const title = $("h2", dialog);
+    const name = form.elements.name, url = form.elements.url;
+    const save = $("[data-shortcut-save]", form), remove = $("[data-shortcut-remove]", form);
+    const cancel = $("[data-shortcut-cancel]", form), error = $("[data-shortcut-error]", form);
+    let items, editing, loading = false, busy = false;
+
+    const open = index => {
+      editing = index;
+      const item = items[index];
+      title.textContent = item ? "Edit shortcut" : "Add shortcut";
+      save.textContent = item ? "Save" : "Add";
+      remove.hidden = !item;
+      name.value = item?.name || "";
+      url.value = item?.url || "";
+      error.textContent = "";
+      dialog.showModal();
+      (item ? name : url).focus();
+    };
+    const render = shortcuts => {
+      items = shortcuts;
+      list.replaceChildren(...items.map((item, index) => {
+        const button = el("button", { type: "button", className: "c-button", title: item.url },
+          el("span", { textContent: item.name }), el("small", { textContent: item.host }));
+        button.setAttribute("aria-label", `Edit ${item.name}`);
+        button.addEventListener("click", () => open(index));
+        return el("li", {}, button);
+      }));
+      list.hidden = !items.length;
+      add.hidden = items.length >= 8;
+      status.textContent = add.hidden ? "8 of 8 shortcuts. Remove one to add another." : "";
+    };
+    const load = async () => {
+      if (items || loading) return;
+      loading = true;
+      retry.hidden = true;
+      status.textContent = "Loading shortcuts…";
+      try {
+        const response = await fetch(path, { cache: "no-store" });
+        if (!response.ok) throw new Error();
+        render((await response.json()).shortcuts);
+      } catch {
+        status.textContent = "Archer couldn't load the shortcuts.";
+        retry.hidden = false;
+      } finally { loading = false; }
+    };
+    const change = async action => {
+      if (busy) return;
+      if (action !== "remove" && !url.value.trim()) {
+        error.textContent = "Enter a web address, like example.com.";
+        url.focus();
+        return;
+      }
+      const payload = action === "remove" ? { action, index: editing }
+        : { action, index: editing, name: name.value.trim(), url: url.value.trim() };
+      busy = save.disabled = remove.disabled = cancel.disabled = true;
+      error.textContent = "";
+      try {
+        const { status: code, body } = await post(path, payload);
+        if (code !== 200) throw new Error("Check the shortcut and try again.");
+        dialog.close();
+        render(body.shortcuts);
+        // Home renders shortcuts on the server. Reload the preview and reapply the preference draft.
+        frame.contentWindow?.location.reload();
+        toast(action === "remove" ? "Shortcut removed." : "Shortcut saved.");
+        const index = action === "add" ? items.length - 1 : Math.min(editing, items.length - 1);
+        ($$("button", list)[index] || add).focus();
+      } catch (problem) {
+        error.textContent = problem.message;
+      } finally { busy = save.disabled = remove.disabled = cancel.disabled = false; }
+    };
+    add.addEventListener("click", () => open(null));
+    retry.addEventListener("click", load);
+    cancel.addEventListener("click", () => dialog.close());
+    dialog.addEventListener("cancel", event => { if (busy) event.preventDefault(); });
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      change(editing === null ? "add" : "edit");
+    });
+    remove.addEventListener("click", () => change("remove"));
+    return load;
+  }
+
+  async function prepareHomeWallpaper(file) {
+    if (file.size > 20_000_000) throw new Error("Choose an image up to 20 MB.");
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+      throw new Error("Choose a JPEG, PNG or WebP image.");
+    }
+    const image = await createImageBitmap(file).catch(() => {
+      throw new Error("Archer couldn't open this image. Choose another file.");
+    });
+    try {
+      const scale = Math.min(1, 1600 / Math.max(image.width, image.height));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(image.width * scale));
+      canvas.height = Math.max(1, Math.round(image.height * scale));
+      const ctx = canvas.getContext("2d", { alpha: false });
+      ctx.fillStyle = "#111111";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+      const photo = canvas.toDataURL("image/jpeg", 0.86);
+      return photo.length <= 1_500_000 ? photo : canvas.toDataURL("image/jpeg", 0.68);
+    } finally {
+      image.close();
+    }
   }
 
   // ------------------------------------------------------- search settings
@@ -1183,20 +1483,33 @@ document.addEventListener("DOMContentLoaded", () => {
     const fold = text => (text || "").toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ").trim();
     const entries = [];
     for (const pane of $$("[data-pane]")) {
-      const where = $("h1", pane)?.textContent.trim() || "";
-      for (const sec of $$(".c-sec", pane)) {
-        const title = $(".c-sec-head h2", sec)?.textContent.trim() || "";
-        entries.push({ pane, node: sec, name: title, where, text: fold(`${title} ${$(".c-sec-head p", sec)?.textContent || ""} ${where}`), weight: 1 });
+      const paneWhere = $("h1", pane)?.textContent.trim() || "";
+      for (const sec of $$(".c-sec, .c-home-group", pane)) {
+        // Overview holds nested layers (#overview and #overview/start-page); label results by the
+        // layer's own title and remember which layer to open when a match is chosen.
+        const layer = sec.closest("[data-overview-view]");
+        const layerName = layer?.dataset.overviewView || "";
+        const where = (layer && $("h1", layer)?.textContent.trim()) || paneWhere;
+        const title = $(".c-sec-head h2, .c-home-group-head h2", sec)?.textContent.trim() || "";
+        const help = $(".c-sec-head p, .c-home-group-head p", sec)?.textContent || "";
+        entries.push({ pane, layer: layerName, node: sec, name: title, where, text: fold(`${title} ${help} ${where}`), weight: 1 });
         for (const row of $$(".c-row", sec)) {
           const name = $(".c-label label, .c-label-text", row)?.textContent.replace(/Edited$/, "").trim();
           if (!name) continue;
-          const help = $$(".c-label p", row).map(p => p.textContent).join(" ");
-          entries.push({ pane, node: row, name, where: `${where} · ${title}`, text: fold(`${name} ${help} ${title} ${where}`), weight: 2 });
+          const rowHelp = $$(".c-label p", row).map(p => p.textContent).join(" ");
+          entries.push({ pane, layer: layerName, node: row, name, where: `${where} · ${title}`, text: fold(`${name} ${rowHelp} ${title} ${where}`), weight: 2 });
+        }
+        for (const field of $$(".c-home-field", sec)) {
+          const name = $("span", field)?.textContent.trim();
+          if (!name) continue;
+          entries.push({ pane, layer: layerName, node: field, name, where: `${where} · ${title}`, text: fold(`${name} ${title} ${where}`), weight: 2 });
         }
       }
     }
     let shown = [], index = 0;
-    const visible = entry => !entry.node.closest("[hidden]:not([data-pane])");
+    // Hidden panes and hidden layers are reachable by navigation, so only nodes hidden for another
+    // reason are skipped. Choosing a layer entry opens #pane/layer before focusing it.
+    const visible = entry => !entry.node.closest("[hidden]:not([data-pane]):not([data-overview-view])");
     const close = () => { list.hidden = true; input.setAttribute("aria-expanded", "false"); input.removeAttribute("aria-activedescendant"); };
     const mark = () => {
       $$("li", list).forEach((li, i) => li.setAttribute("aria-selected", String(i === index)));
@@ -1217,7 +1530,11 @@ document.addEventListener("DOMContentLoaded", () => {
         ($("input:not([type=hidden]), select, button", entry.node) || input).focus({ preventScroll: true });
       };
       const id = entry.pane.dataset.pane;
-      if ((location.hash || "#overview").slice(1).split("/")[0] !== id) { location.hash = id; show(); }
+      const target = entry.layer && entry.layer !== "overview" ? `${id}/${entry.layer}` : id;
+      if ((location.hash || "#overview").slice(1) !== target) {
+        location.hash = target;
+        show();
+      }
       requestAnimationFrame(reveal);
     };
     const render = () => {

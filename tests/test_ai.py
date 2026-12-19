@@ -1,4 +1,5 @@
 """Offline AI contracts: no model billing or public-engine requests."""
+from tidbit_test_helper import loaded_search
 import asyncio
 from contextlib import asynccontextmanager
 import json
@@ -84,7 +85,7 @@ def ai_client(tmp_path):
 
 
 def prepare(client, query="why do cats knead"):
-    html = client.get("/search", params={"q": query}).text
+    html = loaded_search(client, params={"q": query}).text
     sid = re.search(r'data-snapshot="([^"]+)"', html)[1]
     csrf = re.search(r'data-csrf="([^"]+)"', html)[1]
     headers = {"Origin": BASE, "Sec-Fetch-Site": "same-origin", "X-Archer-CSRF": csrf}
@@ -104,7 +105,7 @@ def events(response):
 def test_gets_and_suggestions_never_call_ai(ai_client):
     sid, headers = prepare(ai_client)
     enable(ai_client, headers, "balanced")
-    ai_client.get("/search", params={"q": "why do cats knead"})
+    loaded_search(ai_client, params={"q": "why do cats knead"})
     ai_client.get("/suggest?q=cats")
     ai_client.get("/search?q=cats&mode=ai")
     assert app.state.ai.provider.answers == app.state.ai.provider.plans == 0

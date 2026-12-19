@@ -13,6 +13,7 @@ from archer.searxng import Search
 from archer.sources import wiki
 
 import test_meanings
+from tidbit_test_helper import loaded_search
 from test_meanings import client, upstream  # noqa: F401 - the fixture, and its Wikimedia stand-in
 
 
@@ -86,7 +87,7 @@ def test_brand_site_check_is_asked_once_though_it_starts_early(client, monkeypat
 
     from archer.app import app
     app.state.ext = httpx.AsyncClient(transport=httpx.MockTransport(counting))
-    html = client.get("/search", params={"q": "apple"}).text
+    html = loaded_search(client, params={"q": "apple"}).text
     assert test_meanings.hero_title(html) == "Apple Inc." and len(asked) == 1
 
 
@@ -217,7 +218,7 @@ def test_lazy_rows_only_start_for_the_settled_meaning(client):  # noqa: F811
 def test_search_stream_has_a_link_while_enrichment_is_blocked(client, monkeypatch, phase):
     from starlette.requests import Request
     from archer import views
-    from archer.app import _search_page, app
+    from archer.app import _search_page, api_tidbit, app
 
     async def main():
         entered, release = asyncio.Event(), asyncio.Event()
@@ -243,17 +244,24 @@ def test_search_stream_has_a_link_while_enrichment_is_blocked(client, monkeypatc
         else:
             monkeypatch.setitem(views.ASYNC_HEROES, "weather", dedicated)
         await wiki.lookup(app.state.ext, "Dune")
-        request = Request({"type": "http", "app": app, "headers": []})
         ai = app.state.ai
-        stream = _search_page(request, q, "all", 1, False, "", ai, ai.session(None))
+        session = ai.session(None)
+        request = Request({"type": "http", "app": app, "headers": [(b"cookie", ("archer_session=" + session.id).encode())]})
+        stream = _search_page(request, q, "all", 1, False, "", ai, session)
         try:
             assert "serp-wait" in await anext(stream)
             body = await asyncio.wait_for(anext(stream), timeout=1)
             assert entered.is_set() and not release.is_set()
             assert '<h3 class="result-title"><a href="https://en.wikipedia.org/wiki/Dune_' in body
             assert 'class="hero-title"' not in body
+            assert "</html>" in await asyncio.wait_for(anext(stream), timeout=1)
+            assert not release.is_set()
+            import json, re
+            key = re.search(r'data-tidbit-run="([^"]+)"', body).group(1)
+            response = await api_tidbit(request, key)
             release.set()
-            late = await asyncio.wait_for(anext(stream), timeout=1)
+            events = [json.loads(chunk) async for chunk in response.body_iterator]
+            late = next(event["html"] for event in events if event["event"] == "complete")
             assert 'data-late="hero"' in late
             if phase == "failure":
                 assert "Open-Meteo" in late

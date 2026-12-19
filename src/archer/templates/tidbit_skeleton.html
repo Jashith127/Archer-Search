@@ -1,0 +1,47 @@
+{% from "macros.html" import fact_tile, hero_badge %}
+{% set hint = v.query.entity_hint[0] if v.query.entity_hint else v.query.kind %}
+{% set kind = partial.kind if partial else hint %}
+{% set media = kind in ('film', 'tv', 'book', 'music', 'game', 'person', 'country', 'org', 'place', 'landmark', 'general', 'question', 'topics') %}
+{% set poster = kind in ('film', 'tv', 'book') %}
+{% set simple = kind in ('time', 'sun', 'define', 'translate', 'crypto') %}
+{% macro line(width='75%', tall=false) -%}<span class="tidbit-skel-line{% if tall %} is-large{% endif %}" style="--line-width:{{ width }}" aria-hidden="true"></span>{%- endmacro %}
+<section class="hero entity-tidbit tidbit-skeleton{% if poster %} tidbit-skeleton--poster{% elif simple %} tidbit-skeleton--simple{% elif not media %} tidbit-skeleton--wide{% endif %}" data-late-slot="hero" data-tidbit-run="{{ tidbit_run }}" aria-busy="true" aria-label="Loading information">
+  <div class="tidbit-skel-identity">
+    {% if partial %}
+    <h1 class="hero-title" title="{{ partial.title }}" data-tidbit-ready="title">{{ partial.title|display_title }}</h1>
+    {% if partial.description %}<p class="hero-sub" data-tidbit-ready="description">{{ partial.description[:1]|upper }}{{ partial.description[1:] }}</p>{% endif %}
+    {% else %}{{ line('52%', true) }}{{ line('35%') }}{% endif %}
+  </div>
+  <div class="tidbit-skel-grid">
+    {% if not simple %}
+    <div class="tidbit-skel-media{% if partial and partial.image %} has-image{% endif %}">
+      {% if partial and partial.image %}<img src="{{ partial.image }}" alt="{{ partial.title }}" loading="lazy" referrerpolicy="no-referrer" data-tidbit-ready="image">{% else %}<span class="tidbit-skel-dotfield" aria-hidden="true"></span>{% endif %}
+    </div>
+    {% endif %}
+    {% if partial and partial.watch and not partial.watch.release %}
+      {% set e = partial %}{% include "watch_panel.html" %}
+    {% elif poster or kind in ('general', 'question') %}
+    <div class="tidbit-skel-services" aria-hidden="true">{{ line('68%') }}<span class="tidbit-skel-service"><i></i>{{ line('54%') }}</span><span class="tidbit-skel-service"><i></i>{{ line('67%') }}</span>{{ line('85%') }}</div>
+    {% endif %}
+    <div class="tidbit-skel-facts">
+      {% if partial and partial.tiles %}
+        {% for t in partial.tiles %}
+          {% if t.value|fact_ready and t.sub|fact_ready %}{{ fact_tile(t, loop.first, entity_layout=True) }}
+          {% else %}<div class="tidbit-skel-fact" data-tidbit-field="{{ t.label }}"><span class="tidbit-skel-label">{{ t.label }}</span>{{ line('76%', true) }}</div>{% endif %}
+        {% endfor %}
+      {% else %}
+        {% for i in range(2 if simple else 4) %}<div class="tidbit-skel-fact" aria-hidden="true">{{ line('54%') }}{{ line('70%', true) }}</div>{% endfor %}
+      {% endif %}
+    </div>
+  </div>
+  <div class="tidbit-skel-about">
+    {% if partial and (partial.extract or partial.facts) %}
+      <span class="about-label"><svg><use href="#u-info"/></svg>About</span>
+      <div class="tidbit-skel-about-grid">
+        {% if partial.extract %}<p class="about-text" data-tidbit-ready="extract">{{ partial.extract }} <a href="{{ partial.wiki_url }}">Read more on Wikipedia</a></p>{% endif %}
+        {% if partial.facts %}<dl class="about-facts">{% for label,value in partial.facts %}{% if value|fact_ready %}<div data-tidbit-ready="metadata:{{ label }}"><dt>{{ label }}</dt><dd>{{ value }}</dd></div>{% endif %}{% endfor %}</dl>{% endif %}
+      </div>
+    {% else %}{{ line('22%') }}{{ line('94%') }}{{ line('76%') }}{% endif %}
+  </div>
+  <span class="sr-only" role="status">Loading tidbit information. Search results are ready below.</span>
+</section>

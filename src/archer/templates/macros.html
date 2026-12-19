@@ -21,10 +21,11 @@
    it was, a span of years is a dot rail, a measurement keeps its number large and its unit small, people
    are monogram links, a place is a link (with its flag when it has one), categories are chips; anything else is plain text,
    shrunk to its longest word (--chars) rather than broken mid-word. #}
-{% macro fact_tile(t, lead=False) -%}
+{% macro fact_tile(t, lead=False, entity_layout=False) -%}
 {% set f = t|fact %}
-<div class="tile fact fact--{{ f.shape }}{% if lead %} tile--lead{% endif %}">
+<div class="tile fact fact--{{ f.shape }}{% if lead %} tile--lead{% endif %}"{% if entity_layout %} data-tidbit-ready="fact:{{ f.label }}"{% endif %}>
   <span class="tile-label"><svg class="tile-icon"><use href="#u-{{ f.icon or 'info' }}"/></svg>{{ f.label }}</span>
+  {% if entity_layout %}<div class="fact-content">{% endif %}
   {%- if f.shape == "when" %}
   <span class="fact-main"><span class="fact-num">{{ f.year }}</span><span class="fact-ago">{{ f.ago }}</span></span>
   {% if f.detail %}<span class="tile-sub">{{ f.detail }}</span>{% endif %}
@@ -32,13 +33,16 @@
   <span class="fact-main"><span class="fact-num">{{ f.start }}<span class="fact-dash">–</span>{{ "now" if f.ongoing else f.end }}</span></span>
   <span class="fact-rail{% if f.ongoing %} is-ongoing{% endif %}" aria-hidden="true">{% for _ in range(f.cells) %}<i></i>{% endfor %}</span>
   <span class="tile-sub">{{ f.length }}{% if f.sub %} · {{ f.sub }}{% endif %}</span>
+  {%- elif f.shape == "measure" and f.label == "Runtime" %}
+  <span class="fact-main"><span class="fact-num">{{ f.value }}</span></span>
+  {% if f.sub %}<span class="tile-sub">{{ f.sub }}</span>{% endif %}
   {%- elif f.shape == "measure" %}
   <span class="fact-main" title="{{ f.value }}"><span class="fact-num">{{ f.num }}</span>{% if f.unit %}<span class="fact-unit">{{ f.unit }}</span>{% endif %}</span>
   {% if f.sub %}<span class="tile-sub">{{ f.sub }}</span>{% endif %}
   {%- elif f.shape == "people" %}
   <span class="fact-people">
-    {%- for p in f.people %}<a class="fact-person" href="/search?q={{ p.name|qs }}"><span class="monogram" style="--h: {{ p.hue }}" aria-hidden="true">{{ subject_icon(p.name) }}</span><span class="fact-person-name">{{ p.name }}</span></a>{% endfor -%}
-    {%- if f.more %}<span class="fact-more">+{{ f.more }} more</span>{% endif -%}
+    {%- for p in (f.people + f.remaining_people if entity_layout else f.people) %}<a class="fact-person" href="/search?q={{ p.name|qs }}"><span class="monogram" style="--h: {{ p.hue }}" aria-hidden="true">{{ subject_icon(p.name) }}</span><span class="fact-person-name">{{ p.name }}</span></a>{% endfor -%}
+    {%- if f.more and not entity_layout %}<span class="fact-more">+{{ f.more }} more</span>{% endif -%}
   </span>
   {% if f.sub %}<span class="tile-sub">{{ f.sub }}</span>{% endif %}
   {%- elif f.shape == "place" %}
@@ -55,6 +59,7 @@
     {%- if f.flag %}<img class="tile-flag" src="{{ f.flag }}" alt="" referrerpolicy="no-referrer">{% endif %}{{ f.value[:1]|upper }}{{ f.value[1:] }}</span>
   {% if f.sub %}<span class="tile-sub">{{ f.sub }}</span>{% endif %}
   {%- endif %}
+  {% if entity_layout %}</div>{% endif %}
 </div>
 {%- endmacro %}
 

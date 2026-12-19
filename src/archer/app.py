@@ -7,6 +7,8 @@ from urllib.parse import quote, quote_plus
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import asyncio
 import logging
+import json
+import secrets
 import re
 import threading
 from time import perf_counter
@@ -30,7 +32,9 @@ from archer.ai_routes import router as ai_router, service as ai_service, set_coo
 from archer.ai_provider import readiness
 from archer.ai_service import AIService
 from archer.settings_routes import page_context as settings_context, router as settings_router
+from archer.home_routes import router as home_router
 from archer.config import DATA_DIR
+from archer import home_settings, marks, shortcuts
 from archer.embed import embeddings
 from archer.history import History
 from archer.history_routes import history as history_store, personalizer, router as history_router
@@ -79,7 +83,7 @@ def _warm_templates() -> None:
     names = ["search.html", "search_main.html", "home.html", "history.html", "companion.html", "welcome.html"]
     # Jinja compiles included fragments separately. Warm the entire first results stream.
     names[2:2] = ["base.html", "search_box.html", "pixel_mark.html", "icons.html", "ui_icons.html",
-                  "brand_icons.html", "macros.html", "search_hero.html", "search_late.html", "ai_panel.html",
+                  "brand_icons.html", "macros.html", "search_hero.html", "search_late.html", "tidbit_skeleton.html", "ai_panel.html",
                   "ratelimit_banner.html", "related.html", "pager.html", "history_recall.html"]
     names += [name for name in templates.env.list_templates() if name.startswith("heroes/")]
     for name in names:
@@ -94,6 +98,7 @@ app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.allowed_hosts)
 app.include_router(ai_router)
 app.include_router(settings_router)
 app.include_router(history_router)
+app.include_router(home_router)
 
 _PKG = files("archer")
 _STATIC = _PKG / "static"
@@ -101,7 +106,7 @@ _SUGGEST_MIME = "application/x-suggestions+json"
 app.mount("/static", StaticFiles(directory=str(_STATIC)), name="static")
 templates = Jinja2Templates(directory=str(_PKG / "templates"))
 
-# Frames: only the three music players, and only loaded after a click or tab switch.
+# Music frames load after a click or tab switch. The companion also embeds the Home preview.
 _CSP = ("default-src 'self'; img-src * data:; media-src *; style-src 'self' 'unsafe-inline'; "
         "script-src 'self'; connect-src 'self'; "
         "frame-src https://www.youtube-nocookie.com https://open.spotify.com https://embed.music.apple.com; "
@@ -117,7 +122,12 @@ async def security_headers(request: Request, call_next):
         versioned = "v" in request.query_params
         response.headers["Cache-Control"] = "public, max-age=31536000, immutable" if versioned else "public, max-age=86400"
     if response.headers.get("content-type", "").startswith("text/html"):
-        response.headers["Content-Security-Policy"] = _CSP
+        csp = _CSP
+        if request.url.path == "/app":
+            csp = csp.replace("frame-src ", "frame-src 'self' ")
+        elif request.url.path == "/app/home-preview":
+            csp = csp.replace("frame-ancestors 'none'", "frame-ancestors 'self'")
+        response.headers["Content-Security-Policy"] = csp
         response.headers["Referrer-Policy"] = "no-referrer"
     return response
 
@@ -160,12 +170,11 @@ def _site_name(host: str) -> str:
 
 
 def _hue(text: str) -> int:
-    return zlib.crc32(text.encode()) % 360
+    return marks.hue(text)
 
 
 def _subject_dots(text: str) -> list[bool]:
-    code = zlib.crc32(text.encode()) | 0x0420
-    return [bool(code & (1 << index)) for index in range(16)]
+    return marks.dots(text)
 
 
 # Currency code -> flag country (ISO 3166). EUR uses the EU flag.
@@ -243,6 +252,7 @@ templates.env.filters["display_title"] = _display_title
 templates.env.filters["web_url"] = lambda url: url if isinstance(url, str) and re.match(r"https?://", url, re.I) else ""
 templates.env.filters["money"] = aimodels.money
 templates.env.filters["fact"] = facts.shape
+templates.env.filters["fact_ready"] = lambda value: not re.search(r"\bQ\d+\b", str(value or ""))
 
 
 def _hour_in(tz: str = "") -> float:
@@ -275,10 +285,27 @@ async def home(request: Request) -> HTMLResponse:
     # Only whether a key exists; the key itself never reaches the page.
     ai = ai_service(request)
     session = ai.session(request.cookies.get("archer_session"))
+    prefs = await asyncio.to_thread(home_settings.load, ai.directory)
+    if prefs.background not in ("photo", "dots"):
+        prefs.wallpaper = ""
+    tiles = await asyncio.to_thread(shortcuts.load, ai.directory)
     response = templates.TemplateResponse(request, "home.html", {"ai_ready": readiness(settings)[0],
-                                                                "csrf": session.csrf})
+                                                                 "csrf": session.csrf, "home_prefs": prefs.model_dump(),
+                                                                 "home_shortcuts": shortcuts.present(tiles)})
     ai_cookie(response, session)
     return response
+
+
+@app.get("/app/home-preview", response_class=HTMLResponse)
+async def home_preview(request: Request) -> HTMLResponse:
+    ai = ai_service(request)
+    tiles = await asyncio.to_thread(shortcuts.load, ai.directory)
+    return templates.TemplateResponse(request, "home.html", {
+        "ai_ready": readiness(settings)[0],
+        "home_prefs": home_settings.HomeSettings().model_dump(),
+        "home_shortcuts": shortcuts.present(tiles),
+        "home_preview": True,
+    }, headers={"Cache-Control": "no-store"})
 
 
 def _prefetch(request: Request) -> bool:
@@ -353,27 +380,93 @@ async def _search_page(request: Request, q: str, tab: str, p: int, full: bool, a
     # Judged after personal ranking and blocking; a destination you keep opening takes its place.
     context["navigation"] = (views.navigation_target(view.q, view.results)
                              if tab == "all" and p == 1 and not (full or about or exact) else None)
-    pending = view.pending
-    try:
-        yield templates.get_template("search_main.html").render({"request": request, **context})
-        _warm_lazy(request, view)
-        if pending:
-            try:
-                settled = await pending
-            except Exception as exc:  # the page is already readable; a failed panel just doesn't appear
-                log.warning("knowledge panel failed: %s", type(exc).__name__)
-            else:
-                view.hero, view.hero_failed, view.lazy = settled.hero, settled.hero_failed, settled.lazy
-                _warm_lazy(request, view)
-                context["ai"] = ai.info(session, _snapshot(ai, session, view))
-                if context["history_id"] and settings.history and view.hero:
-                    history_store(request).finish_search_card(context["history_id"], context["chosen"] or view.remembered,
-                                                              _hero_history_label(view))
-                yield templates.get_template("search_late.html").render({"request": request, **context})
-    finally:
-        if pending and not pending.done():
-            pending.cancel()
+    if view.pending:
+        context["tidbit_run"] = _register_tidbit(request, context, ai, session)
+    yield templates.get_template("search_main.html").render({"request": request, **context})
+    _warm_lazy(request, view)
+    # The navigation response ends here; a separate request reads the running tidbit.
     yield "</body>\n</html>\n"
+
+
+class TidbitProgress:
+    """Replayable partial results, delivered independently of the search document."""
+    def __init__(self):
+        self.items = []
+        self.changed = asyncio.Event()
+
+    def publish(self, data):
+        self.items.append(data)
+        self.changed.set()
+
+
+def _register_tidbit(request, context, ai, session):
+    runs = getattr(request.app.state, "tidbit_runs", None)
+    if runs is None:
+        runs = request.app.state.tidbit_runs = {}
+    key = secrets.token_urlsafe(24)
+    runs[key] = (context, ai, session)
+    pending = context["v"].pending
+    def finished(task):
+        # Keep completed work briefly so the browser can join or restore it. Running work has no deadline.
+        if not task.cancelled():
+            task.exception()
+        task.get_loop().call_later(120, lambda: runs.pop(key, None))
+    pending.add_done_callback(finished)
+    return key
+
+
+@app.get("/api/tidbit/{key}")
+async def api_tidbit(request: Request, key: str):
+    run = getattr(request.app.state, "tidbit_runs", {}).get(key)
+    if not run or request.cookies.get("archer_session") != run[2].id:
+        return JSONResponse({"error": "This tidbit is no longer available."}, status_code=404)
+    original, ai, session = run
+    context = dict(original)
+    view = original["v"]
+    pending, progress = view.pending, original["tidbit_progress"]
+
+    async def stream():
+        cursor = 0
+        while True:
+            progress.changed.clear()
+            while cursor < len(progress.items):
+                partial = progress.items[cursor]
+                cursor += 1
+                if pending.done():  # avoid briefly mounting previews when the final panel is already ready
+                    break
+                html = templates.get_template("tidbit_skeleton.html").render({
+                    "request": request, "v": view, "partial": partial, "tidbit_run": key})
+                yield json.dumps({"event": "partial", "html": html}) + "\n"
+            if pending.done():
+                break
+            changed = asyncio.create_task(progress.changed.wait())
+            try:
+                await asyncio.wait([pending, changed], return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                if not changed.done():
+                    changed.cancel()
+                    await asyncio.gather(changed, return_exceptions=True)
+        try:
+            settled = await asyncio.shield(pending)
+        except Exception as exc:
+            log.warning("knowledge panel failed: %s", type(exc).__name__)
+            yield json.dumps({"event": "failed"}) + "\n"
+            return
+        settled.remembered, settled.early_lazy = view.remembered, view.early_lazy
+        _warm_lazy(request, settled)
+        context["v"] = settled
+        info = ai.info(session, _snapshot(ai, session, settled))
+        context["ai"] = info
+        context["late_tidbit"] = True  # The AI offer has its own stable place in the document.
+        if context["history_id"] and settings.history and settled.hero:
+            history_store(request).finish_search_card(context["history_id"], context["chosen"] or view.remembered,
+                                                      _hero_history_label(settled))
+        html = templates.get_template("search_late.html").render({"request": request, **context})
+        yield json.dumps({"event": "complete", "html": html, "snapshot": info.get("snapshot"),
+                          "eligible": info.get("eligible", False), "sources": info.get("sources", [])}) + "\n"
+
+    return StreamingResponse(stream(), media_type="application/x-ndjson", headers={
+        "Cache-Control": "no-store", "X-Accel-Buffering": "no", "X-Content-Type-Options": "nosniff"})
 
 
 def _warm_lazy(request: Request, view: views.View) -> None:
@@ -434,8 +527,9 @@ async def _search_context(request: Request, q: str, tab: str, p: int, full: bool
     if not about and settings.personalize and tab == "all" and p == 1 and q.strip():
         # A meaning picked from "Other meanings" before is what this name means to you.
         about = store.meaning(q)
-    # AI Mode's page is built around the panel and its evidence, so it waits for the panel.
-    view = (await views.build(request.app.state.searx, request.app.state.ext, q, tab, p, about, defer=not full, query=query)
+    # Ready facts publish into a separate response after the document closes.
+    progress = TidbitProgress()
+    view = (await views.build(request.app.state.searx, request.app.state.ext, q, tab, p, about, defer=not full, query=query, on_progress=progress.publish)
             if q.strip() else views.View("", "all", 1, classify("")))
     view.remembered = about if about and not chosen else ""
     try:
@@ -447,11 +541,10 @@ async def _search_context(request: Request, q: str, tab: str, p: int, full: bool
     history_id = early_id or _record(request, view, q, tab, full, chosen)
     if early_id and settings.history and view.hero:
         store.finish_search_card(early_id, about, _hero_history_label(view))
-    # A deferred panel's AI card comes with the panel (search_late.html): the card reads the panel.
-    snapshot = None if view.pending else _snapshot(ai, session, view)
+    snapshot = _snapshot(ai, session, view)
     provider = view.response.provider if view.response else settings.search_provider
     return {
-        "v": view, "provider_page": websearch.page_url(provider, q, views.TABS[tab]),
+        "v": view, "tidbit_progress": progress, "provider_page": websearch.page_url(provider, q, views.TABS[tab]),
         "provider_label": websearch.LABELS.get(provider, provider),
         "ai": ai.info(session, snapshot),
         "ai_view": full, "chosen": chosen,
@@ -802,8 +895,8 @@ async def favicon(request: Request, host: str, cached: bool = False) -> Response
         return Response(status_code=404, headers={"Cache-Control": "no-store"})
     if hit is None:
         hit = ()
-        # Google's 64 px icon first (crisp on high-DPI badges; unknown sites get a 404), then DuckDuckGo's.
-        for url in (f"https://www.google.com/s2/favicons?domain={host}&sz=64", f"https://icons.duckduckgo.com/ip3/{host}.ico"):
+        # Google's 128 px icon first (crisp at tile size on high-DPI screens; unknown sites get a 404), then DuckDuckGo's.
+        for url in (f"https://www.google.com/s2/favicons?domain={host}&sz=128", f"https://icons.duckduckgo.com/ip3/{host}.ico"):
             try:
                 resp = await request.app.state.ext.get(url, timeout=4)
             except httpx.HTTPError:
